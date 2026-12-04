@@ -1,0 +1,68 @@
+name: Build speed experiment
+
+# Test branch only: measures where a cold build spends its time and what each lever changes. Never for a PR.
+on:
+  push:
+    branches: ["test/build-speed"]
+
+jobs:
+  measure:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: release-base
+            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
+          - name: release-devdrive
+            devdrive: true
+            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
+          - name: release-lld
+            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings --config "target.x86_64-pc-windows-msvc.linker='rust-lld'"
+          - name: release-fastprofile
+            cmd: cargo build --profile fast --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
+          - name: test-base
+            cmd: cargo test --workspace --locked --no-run --timings
+          - name: test-devdrive-lld
+            devdrive: true
+            cmd: cargo test --workspace --locked --no-run --timings --config "target.x86_64-pc-windows-msvc.linker='rust-lld'"
+    steps:
+      - name: Machine
+        shell: pwsh
+        run: |
+          "cpus: $env:NUMBER_OF_PROCESSORS"
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='freeGB';e={[math]::Round($_.Free/1GB,1)}}, @{n='usedGB';e={[math]::Round($_.Used/1GB,1)}}
+          try { Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, AntivirusEnabled, IsTamperProtected } catch { "defender: $_" }
+          "workspace: $env:GITHUB_WORKSPACE"
+      - name: Dev drive
+        if: matrix.devdrive
+        # v4.1.0, pinned to its commit
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0
+        with:
+          drive-size: 20GB
+          trusted-dev-drive: true
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}/.cargo
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch
+        run: cargo fetch --locked
+      - name: Build
+        run: ${{ matrix.cmd }}
+      - name: Sizes
+        if: always()
+        shell: pwsh
+        run: |
+          $t = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+          $sum = (Get-ChildItem $t -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+          "target: $([math]::Round($sum/1GB,2)) GB in $t"
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='freeGB';e={[math]::Round($_.Free/1GB,1)}}
+          New-Item -ItemType Directory timings -Force | Out-Null
+          Copy-Item "$t/cargo-timings/cargo-timing.html" timings/ -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings-${{ matrix.name }}
+          path: timings
