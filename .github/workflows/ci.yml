@@ -4,6 +4,9 @@ name: CI
 # developer's PC before a push, and a run for each commit only sent mail. It runs for pull requests (contributors' changes) and
 # by hand (Actions > CI > Run workflow).
 on:
+  push:
+    branches: ["test/cache-dryrun"]
+    paths: [".github/workflows/ci.yml"]
   pull_request:
   workflow_dispatch:
 
