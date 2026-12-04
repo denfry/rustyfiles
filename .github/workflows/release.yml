@@ -43,8 +43,9 @@ jobs:
           targets: ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          # (both builds are the job "build": without this the two would share one cache key)
-          key: ${{ matrix.arch }}
+          # (only read: a tag can restore only from main's caches, which cache.yml makes)
+          shared-key: release-${{ matrix.arch }}
+          save-if: false
       - name: Build
         # (rf-shellguard: the small program that puts Explorer's taskbar back if the dock dies; without it the dock leaves the taskbar alone)
         # (--locked: the release is built from Cargo.lock as committed, the way CI builds ARM64, and stops if the lock is out of date)
