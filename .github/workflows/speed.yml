@@ -13,20 +13,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: release-base
+          - name: release-base-2
             cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
-          - name: release-devdrive
+          - name: release-base-3
+            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
+          - name: release-devdrive-2
             devdrive: true
             cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
-          - name: release-lld
-            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings --config "target.x86_64-pc-windows-msvc.linker='rust-lld'"
-          - name: release-fastprofile
-            cmd: cargo build --profile fast --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
-          - name: test-base
-            cmd: cargo test --workspace --locked --no-run --timings
-          - name: test-devdrive-lld
+          - name: release-devdrive-3
             devdrive: true
-            cmd: cargo test --workspace --locked --no-run --timings --config "target.x86_64-pc-windows-msvc.linker='rust-lld'"
+            cmd: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard --timings
     steps:
       - name: Machine
         shell: pwsh
