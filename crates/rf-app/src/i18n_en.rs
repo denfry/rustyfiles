@@ -492,6 +492,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Hazırda beklet", "Hibernate"),
     ("Masaüstünü göster şeridi", "Show desktop strip"),
     ("Sağ adanın en sağında, zilden sonra ince bir şerit: tıklayınca bütün pencereler küçülür ve masaüstü görünür, bir daha tıklayınca geri gelir.", "A thin strip at the right end of the right island, after the bell: a click minimizes every window and shows the desktop, the next click brings them back."),
+    ("Open the Task Manager add-on instead of Windows' Task Manager", "Open the Task Manager add-on instead of Windows' Task Manager"),
+    ("A right click on the empty glass, and Task Manager in the island menu and in Start, open the Task Manager add-on when it is installed (Settings › Add-ons). Without it, Windows' Task Manager opens as before.", "A right click on the empty glass, and Task Manager in the island menu and in Start, open the Task Manager add-on when it is installed (Settings › Add-ons). Without it, Windows' Task Manager opens as before."),
     ("Masaüstünü göster", "Show desktop"),
     ("Sekmelerde terminal düğmesi", "Terminal button on tabs"),
     ("Önizlemede dosya bilgileri", "File details in the preview"),

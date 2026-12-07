@@ -21,6 +21,18 @@ pub enum ThemePref {
     Black,
 }
 
+impl ThemePref {
+    /// The value as settings.toml stores it, which is also what an add-on is given in `--theme`.
+    pub fn code(self) -> &'static str {
+        match self {
+            ThemePref::System => "system",
+            ThemePref::Light => "light",
+            ThemePref::Dark => "dark",
+            ThemePref::Black => "black",
+        }
+    }
+}
+
 /// Generic file icons: the shell's current pictures or a freedesktop pack in `icon-themes/`.
 /// Old settings have no key and stay on `Windows`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1326,6 +1338,9 @@ pub struct Settings {
     /// A thin "Show desktop" strip at the right end of the primary monitor's right island, after the bell, as on Windows' taskbar (off;
     /// issue 127).
     pub dock_show_desktop: bool,
+    /// Task Manager from the Dock (a right click on an island's empty glass, the island menu, Start) is the Task Manager add-on
+    /// when it is installed, not Windows' own (off; issue 1096).
+    pub dock_task_manager_addon: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
@@ -1750,6 +1765,7 @@ impl Default for Settings {
             dock_adaptive_tone: true,
             dock_performance: false,
             dock_show_desktop: false,
+            dock_task_manager_addon: false,
             dock_clock_seconds: false,
             dock_battery_level: false,
             dock_labels: false,
@@ -1831,6 +1847,13 @@ static COMMAND_BAR_HEIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::Atom
 static MAIN_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static ANIM: AtomicU8 = AtomicU8::new(0);
+
+/// [`Settings::dock_task_manager_addon`], read by the Dock's actions (where there is no `App`).
+static DOCK_TASK_MANAGER_ADDON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn dock_task_manager_addon() -> bool {
+    DOCK_TASK_MANAGER_ADDON.load(Ordering::Relaxed)
+}
 
 /// [`Settings::scrollbar_always`], for the scrollbars' mode (`folder_view::scrollbar_mode`).
 pub static SCROLLBAR_ALWAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2260,6 +2283,7 @@ impl Settings {
         let dock_still = self.dock_performance && crate::background::DOCK_PROCESS.load(Ordering::Relaxed);
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
+        DOCK_TASK_MANAGER_ADDON.store(self.dock_task_manager_addon, Ordering::Relaxed);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());
