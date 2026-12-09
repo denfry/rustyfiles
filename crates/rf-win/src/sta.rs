@@ -33,7 +33,7 @@ static THREAD: OnceLock<ShellThread> = OnceLock::new();
 static DRAG_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The thread of [`run_preview`]: a dedicated STA for `preview_host` (preview handlers and MFPlay).
 static PREVIEW_THREAD: OnceLock<ShellThread> = OnceLock::new();
-const WM_RUN: u32 = WM_APP + 1;
+pub(crate) const WM_RUN: u32 = WM_APP + 1;
 
 thread_local! {
     /// Window-message hook installed while a context menu is open (IContextMenu2/3 forwarding).

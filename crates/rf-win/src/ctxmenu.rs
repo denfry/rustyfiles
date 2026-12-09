@@ -554,6 +554,37 @@ pub fn fill_deferred(session: u64) -> anyhow::Result<Vec<(u8, Vec<ShellItem>)>> 
     })
 }
 
+/// With `CMF_ASYNCVERBSTATE` the shell adds a command whose state its handler decides (a verb with an `ExplorerCommandHandler`,
+/// like Notepad++'s "Edit with Notepad++" on Windows 10) greyed, asks the handler on another thread and posts the answer to a
+/// window of this thread, where Explorer's open menu takes it. We read the menu straight after `QueryContextMenu`, before any of
+/// those answers had come in, so such a command stayed greyed (issue 1713). Here the answers are let in first: this thread's
+/// messages are handled until none came for a moment, at most for a bound. The shell's answers came within 1 ms of
+/// `QueryContextMenu` and its messages stopped after about 125 ms, never more than 9 ms apart. The STA's own work
+/// ([`crate::sta::WM_RUN`]) is left in the queue: it must not run inside the building of a menu.
+fn take_verb_states() {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+    const QUIET: std::time::Duration = std::time::Duration::from_millis(30);
+    const LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
+    let run = crate::sta::WM_RUN;
+    let start = std::time::Instant::now();
+    let mut last = start;
+    while last.elapsed() < QUIET && start.elapsed() < LIMIT {
+        let mut msg = MSG::default();
+        let got = unsafe {
+            PeekMessageW(&mut msg, None, 0, run - 1, PM_REMOVE).as_bool() || PeekMessageW(&mut msg, None, run + 1, u32::MAX, PM_REMOVE).as_bool()
+        };
+        if got {
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            last = std::time::Instant::now();
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
 /// Lets a submenu that fills itself when it opens (Send to, Open with…) do so.
 unsafe fn init_submenu(
     cm3: Option<&IContextMenu3>,
@@ -600,6 +631,7 @@ fn build_ex(owner: HWND, target: &ShellTarget, extended: bool, defer: bool) -> a
         }
         let cm3: Option<IContextMenu3> = cm.cast().ok();
         let cm2: Option<IContextMenu2> = cm.cast().ok();
+        take_verb_states();
         let mut deferred = Vec::new();
         let mut items = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0, defer.then_some(&mut deferred));
         let ext = open_with_ext(target);
@@ -1352,6 +1384,50 @@ mod tests {
         dump(&item.unwrap(), 0);
         println!("== background menu ({t2:?} total)");
         dump(&bg.unwrap(), 0);
+    }
+
+    /// Issue 1713: the state the shell posts after `QueryContextMenu` (here a window of this thread that enables a greyed row
+    /// when its message comes) is in the menu before it is read, and the STA's own work stays queued for later.
+    #[test]
+    fn a_command_state_posted_after_the_menu_was_built_is_taken() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, EnableMenuItem, GetMenuState, HMENU,
+            InsertMenuW, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_STRING, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+            PostMessageW, RegisterClassW, WM_USER, WNDCLASSW, WS_POPUP,
+        };
+        use windows::core::w;
+        thread_local!(static MENU: std::cell::Cell<isize> = const { std::cell::Cell::new(0) });
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_USER {
+                let menu = HMENU(MENU.with(|c| c.get()) as *mut _);
+                let _ = unsafe { EnableMenuItem(menu, 0, MF_BYPOSITION | MF_ENABLED) };
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap();
+            let class = w!("rf_verb_state_test");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() });
+            let hwnd = CreateWindowExW(Default::default(), class, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst.into()), None).unwrap();
+            let menu = CreatePopupMenu().unwrap();
+            InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING | MF_GRAYED, 1, w!("Edit with Notepad++")).unwrap();
+            MENU.with(|c| c.set(menu.0 as isize));
+            PostMessageW(Some(hwnd), crate::sta::WM_RUN, WPARAM(0), LPARAM(0)).unwrap();
+            PostMessageW(Some(hwnd), WM_USER, WPARAM(0), LPARAM(0)).unwrap();
+
+            super::take_verb_states();
+
+            assert_eq!(GetMenuState(menu, 0, MF_BYPOSITION) & MF_GRAYED.0, 0, "the posted state reached the menu");
+            let mut msg = MSG::default();
+            let run = crate::sta::WM_RUN;
+            assert!(PeekMessageW(&mut msg, Some(hwnd), run, run, PM_NOREMOVE).as_bool(), "the STA's own work is still queued");
+            let _ = PeekMessageW(&mut msg, Some(hwnd), run, run, PM_REMOVE);
+            let _ = DestroyMenu(menu);
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     /// Issue 1198: the icon location a packaged app's "Open with" entry has names its package and its logo file; a program's does not.
