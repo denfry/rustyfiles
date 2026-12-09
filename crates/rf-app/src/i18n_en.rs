@@ -3112,5 +3112,9 @@ pub const EN: &[(&str, &str)] = &[
     ("No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved.", "No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved."),
     ("Sign-in cancelled. Refresh to try again.", "Sign-in cancelled. Refresh to try again."),
     ("SFTP connection", "SFTP connection"),
+    ("Not copied, left on the server:", "Not copied, left on the server:"),
+    ("Not copied:", "Not copied:"),
+    ("{name}: this name cannot be used on Windows", "{name}: this name cannot be used on Windows"),
+    ("{name}: an item of this name is already copied (Windows does not tell names apart by case)", "{name}: an item of this name is already copied (Windows does not tell names apart by case)"),
     ("invalid SFTP address", "invalid SFTP address"),
 ];
