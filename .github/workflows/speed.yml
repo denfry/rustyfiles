@@ -1,0 +1,85 @@
+name: Build speed experiment (PR build)
+
+# Test branch only, never for a PR. Measures the release builds of ci.yml the way a pull request
+# meets them: dependencies already compiled (rust-cache restores them), every workspace crate built
+# again. Each job builds once to warm up, cleans the workspace crates, then builds again with
+# --timings; only the second build is the number.
+on:
+  push:
+    branches: ["test/build-speed-pr"]
+  workflow_dispatch:
+
+env:
+  WS: -p rf-core -p rf-win -p rf-glass -p rf-linux -p rf-app -p rf-nearby -p rf-archive -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher -p rf-player -p rustdecoder -p rf-jxl -p rf-convert -p gpustress -p velopack
+
+jobs:
+  measure:
+    name: ${{ matrix.variant.name }}-${{ matrix.run }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
+        variant:
+          # exactly ci.yml's build job
+          - name: x64-release
+            profile: --release
+            build: -p rf-app -p rf-dialog
+          # the same with the fast profile of Cargo.toml (release without LTO, 16 codegen units)
+          - name: x64-fast
+            profile: --profile fast
+            build: -p rf-app -p rf-dialog
+          # release, but without the directlook exe (its thin LTO runs beside rustyfiles.exe's)
+          - name: x64-release-onebin
+            profile: --release
+            build: -p rf-app -p rf-dialog --lib --bin rustyfiles
+          # exactly ci.yml's build-arm64 job
+          - name: arm64-release
+            profile: --release --target aarch64-pc-windows-msvc
+            build: -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher
+          - name: arm64-fast
+            profile: --profile fast --target aarch64-pc-windows-msvc
+            build: -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher
+    env:
+      NAME: ${{ matrix.variant.name }}
+      PROFILE: ${{ matrix.variant.profile }}
+      BUILD: ${{ matrix.variant.build }}
+    steps:
+      - name: Machine
+        shell: pwsh
+        run: |
+          "cpus: $env:NUMBER_OF_PROCESSORS"
+          Get-CimInstance Win32_Processor | Select-Object -First 1 Name | Format-List
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='freeGB';e={[math]::Round($_.Free/1GB,1)}}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Fetch
+        run: cargo fetch --locked
+      - name: Warm-up build (not measured)
+        shell: bash
+        run: cargo build --locked $PROFILE $BUILD
+      - name: Clean the workspace crates (what rust-cache leaves out)
+        shell: bash
+        run: cargo clean $PROFILE $WS
+      - name: Measured build
+        shell: bash
+        run: |
+          start=$SECONDS
+          cargo build --locked $PROFILE $BUILD --timings
+          secs=$((SECONDS - start))
+          echo "$NAME run ${{ matrix.run }}: ${secs}s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$secs" > seconds.txt
+      - name: Timings
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory timings -Force | Out-Null
+          Copy-Item target/cargo-timings/cargo-timing.html timings/ -ErrorAction SilentlyContinue
+          Copy-Item seconds.txt timings/ -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings-${{ matrix.variant.name }}-${{ matrix.run }}
+          path: timings
