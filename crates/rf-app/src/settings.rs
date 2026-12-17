@@ -624,6 +624,8 @@ pub enum ArchiveOpen {
     Here,
     NewTab,
     NewWindow,
+    /// In the second pane of the split view (discussion 3003): the archive on the right, the folder the user was in on the left.
+    OtherPane,
 }
 
 /// What a drag without Ctrl or Shift does to files (issue 466).
@@ -911,8 +913,8 @@ pub enum WebSearch {
 /// setting is Auto: under Auto a card that another program keeps busy (a video render) makes the renderer build a software device and
 /// move the islands to it, which costs seconds of CPU for windows that are a few hundred pixels wide. A user who chose the software
 /// renderer on purpose keeps it.
-pub(crate) fn renderer_mode(pref: RendererPref, dock: bool) -> gpui_windows::hybrid::RendererMode {
-    use gpui_windows::hybrid::RendererMode;
+pub(crate) fn renderer_mode(pref: RendererPref, dock: bool) -> gpui_platform_windows::hybrid::RendererMode {
+    use gpui_platform_windows::hybrid::RendererMode;
     match pref {
         RendererPref::Auto if dock => RendererMode::Gpu,
         RendererPref::Auto => RendererMode::Auto,
@@ -921,6 +923,7 @@ pub(crate) fn renderer_mode(pref: RendererPref, dock: bool) -> gpui_windows::hyb
     }
 }
 
+/// How the interface is drawn: Auto moves to the CPU while the graphics card is busy and back, Gpu and Cpu stay where they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum RendererPref {
@@ -928,6 +931,32 @@ pub enum RendererPref {
     Auto,
     Gpu,
     Cpu,
+}
+
+/// What `RUSTYFILES_RENDERER` (`auto`, `gpu`, `cpu`: a try or a debugging run) says, if it is set to one of them.
+fn env_renderer_pref() -> Option<RendererPref> {
+    match std::env::var("RUSTYFILES_RENDERER").ok()?.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some(RendererPref::Auto),
+        "gpu" => Some(RendererPref::Gpu),
+        "cpu" => Some(RendererPref::Cpu),
+        _ => None,
+    }
+}
+
+/// What the settings file text says about the renderer (`renderer = "cpu"`), Auto where it says nothing or something else.
+fn text_renderer_pref(text: &str) -> RendererPref {
+    match toml::from_str::<toml::Table>(text).ok().and_then(|t| t.get("renderer").and_then(|v| v.as_str()).map(str::to_owned)).as_deref() {
+        Some("gpu") => RendererPref::Gpu,
+        Some("cpu") => RendererPref::Cpu,
+        _ => RendererPref::Auto,
+    }
+}
+
+/// The mode to start in: `RUSTYFILES_RENDERER`, else the setting. Asked before the platform starts (the first window's device is
+/// made by it), so it reads the file itself, and only for that one key.
+pub fn start_renderer_mode(dock: bool) -> gpui_platform_windows::hybrid::RendererMode {
+    let pref = env_renderer_pref().unwrap_or_else(|| path().and_then(|p| std::fs::read_to_string(p).ok()).map_or(RendererPref::Auto, |t| text_renderer_pref(&t)));
+    renderer_mode(pref, dock)
 }
 
 fn is_true(b: &bool) -> bool {
@@ -1434,6 +1463,11 @@ pub struct Settings {
     pub sync_layout: bool,
     pub default_sort: rf_core::SortKey,
     pub default_sort_desc: bool,
+    /// The columns after `default_sort` when the default sorts by several columns (issue 3226:
+    /// making a folder layout the default kept only its first sort column). Written only when
+    /// there are any, so a settings file without them reads as a single column as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_sort_then: Vec<(rf_core::SortKey, rf_core::SortDir)>,
     pub default_group: String,
     pub folders_first: bool,
     /// Files before folders (ignored while `folders_first` is on).
@@ -1503,6 +1537,9 @@ pub struct Settings {
     /// Ctrl+wheel does nothing of its own: the list scrolls as without Ctrl (issue 2174: Ctrl held for Ctrl+click on a touchpad
     /// zoomed the list while scrolling). Off: Ctrl+wheel zooms or steps the layouts, as `ctrl_wheel_layouts` says.
     pub ctrl_wheel_scrolls: bool,
+    /// A touchpad pinch over the list changes the item size, as Ctrl+wheel does (issue 2858). Off by default: a new input gesture
+    /// its own switch. Explorer does this with a pinch too.
+    pub pinch_zoom: bool,
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
@@ -1941,6 +1978,10 @@ pub struct Settings {
     /// The Start panel shows "Önerilenler" (the documents opened most recently) under the pinned apps (on). Off: the section is not
     /// drawn and the pinned grid takes its room.
     pub dock_start_recommended: bool,
+    /// Skip the confirmation step when choosing Restart or Shut down from the Start panel or Dock power menu (issue 3196). Off by
+    /// default so nobody loses unsaved work by accident.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dock_power_skip_confirmation: bool,
     /// Show pinned apps and the alphabetical list together when Start opens.
     pub dock_start_app_overview: bool,
     /// The Start panel grows out of the left island: the island's glass widens upwards into the panel and shrinks back into the island
@@ -2143,7 +2184,6 @@ impl Default for Settings {
             preview_width: 300.,
             preview_position: rf_core::previewpane::PreviewPos::Right,
             preview_height: rf_core::previewpane::BOTTOM_DEFAULT_H,
-            renderer: RendererPref::Auto,
             restore_session: true,
             session_tabs: Vec::new(),
             session_panes: Vec::new(),
@@ -2280,6 +2320,7 @@ impl Default for Settings {
             sync_layout: false,
             default_sort: rf_core::SortKey::Name,
             default_sort_desc: false,
+            default_sort_then: Vec::new(),
             default_group: "none".into(),
             folders_first: true,
             files_first: false,
@@ -2312,6 +2353,7 @@ impl Default for Settings {
             list_item_width: 1,
             ctrl_wheel_layouts: false,
             ctrl_wheel_scrolls: false,
+            pinch_zoom: false,
             recent_arrivals: true,
             tab_shows_path: false,
             catch_explorer_windows: false,
@@ -2320,6 +2362,7 @@ impl Default for Settings {
             preview_details: true,
             preview_autoplay_video: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,
+            renderer: RendererPref::Auto,
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
@@ -2480,6 +2523,7 @@ impl Default for Settings {
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,
+            dock_power_skip_confirmation: false,
             dock_start_app_overview: false,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
             dock_start_grow: true,
@@ -2883,18 +2927,31 @@ impl Settings {
     /// when the file is there but cannot be read or understood right now (locked, mid-edit): the caller keeps what it has.
     /// Blocks briefly (the read retries a locked file): not for the UI thread.
     pub fn load_readonly() -> Option<Self> {
-        Self::load_followed().map(|(s, _)| s)
+        Self::load_followed_with(false).map(|(s, _)| s)
+    }
+
+    /// Only `dismissed_update`, for the first thing `main` does (`installer::startup`): it needs that one value, and reading it
+    /// through [`Settings::load_readonly`] cost a full parse of the file before the second launch even forwarded.
+    pub fn dismissed_update_only() -> Option<String> {
+        let text = rf_core::read_config(&path()?).ok()?;
+        let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        table.get("dismissed_update")?.as_str().map(str::to_string)
     }
 
     /// [`Settings::load_readonly`] and the file as it was read (in the table form a save produces, before the migration): for a process
     /// that REPLACES its settings with the reload and so also has to move its baseline to this table ([`Settings::follow_file`]).
     pub fn load_followed() -> Option<(Self, toml::Table)> {
+        Self::load_followed_with(true)
+    }
+
+    fn load_followed_with(want_file: bool) -> Option<(Self, toml::Table)> {
         let mut s = match Self::read_file(false) {
             FileRead::Read(s) => *s,
             FileRead::Missing => Settings::default(),
             FileRead::Bad => return None,
         };
-        let file = toml::Table::try_from(&s).unwrap_or_default();
+        // (a caller that drops the table, `load_readonly`, does not pay for building it)
+        let file = if want_file { toml::Table::try_from(&s).unwrap_or_default() } else { toml::Table::new() };
         s.migrate();
         Some((s, file))
     }
@@ -2988,6 +3045,19 @@ impl Settings {
             Vec::new()
         };
         let mut base = toml::Table::try_from(Settings::default()).unwrap_or_default();
+        // A file that is valid as a whole (nearly every file) needs ONE deserialization. The key-by-key loop below costs a full
+        // deserialization and two table clones per key (about 170 keys in a real file, twice before the first paint), and is only
+        // needed to find which key is the bad one.
+        {
+            let mut whole = base.clone();
+            for (k, v) in &table {
+                whole.insert(k.clone(), v.clone());
+            }
+            if let Ok(mut s) = Settings::deserialize(toml::Value::Table(whole)) {
+                s.parts_unnamed_in_old_file = unnamed;
+                return Ok(s);
+            }
+        }
         for (k, v) in table {
             let mut trial = base.clone();
             trial.insert(k.clone(), v);
@@ -3119,7 +3189,7 @@ impl Settings {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
-        gpui_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
+        gpui_platform_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
@@ -3141,7 +3211,7 @@ impl Settings {
         rf_win::menu_theme::set_wanted(wanted_dark);
         // every GPUI window's frame and material from its first frame: a light app on a dark Windows opened its menus black and kept
         // them dark-tinted
-        gpui_windows::set_frame_dark(wanted_dark);
+        gpui_platform_windows::set_frame_dark(wanted_dark);
         THEME.store(
             match self.theme {
                 ThemePref::System => 0,
@@ -3157,9 +3227,11 @@ impl Settings {
             IconThemePref::Windows | IconThemePref::Legacy => 0,
         }, Ordering::Relaxed);
         *ICON_PACK.get_or_init(|| parking_lot::RwLock::new(String::new())).write() = self.icon_theme_pack.clone();
-        // An explicit RUSTYFILES_RENDERER env var wins (debugging).
+        // the card's busy-then-CPU move of Auto is the window layer's policy, and it is off until asked; a chosen Gpu or Cpu is applied now
+        // (the interface moves within half a second), an explicit RUSTYFILES_RENDERER wins (debugging)
+        gpui_platform_windows::hybrid::set_auto_policy(true);
         if std::env::var_os("RUSTYFILES_RENDERER").is_none() {
-            gpui_windows::hybrid::set_mode(renderer_mode(self.renderer, crate::background::DOCK_PROCESS.load(Ordering::Relaxed)));
+            gpui_platform_windows::hybrid::set_mode(renderer_mode(self.renderer, crate::background::DOCK_PROCESS.load(Ordering::Relaxed)));
         }
     }
 
@@ -3382,6 +3454,25 @@ mod tests {
         assert_eq!(restored.usb_stop_hotkey_keys, "ctrl-alt-u");
     }
 
+    /// Issue 3226: the columns after the first in the default sort are kept with their own
+    /// directions, and a file written before them reads as a single column.
+    #[test]
+    fn the_default_sort_columns_after_the_first_survive_save_and_load() {
+        use rf_core::{SortDir, SortKey};
+        let mut s = super::Settings::parse_lenient("").unwrap();
+        assert!(s.default_sort_then.is_empty());
+        s.default_sort = SortKey::Type;
+        s.default_sort_then = vec![(SortKey::Size, SortDir::Desc), (SortKey::Name, SortDir::Asc)];
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back = super::Settings::parse_migrated(&text).unwrap();
+        assert_eq!(back.default_sort, SortKey::Type);
+        assert_eq!(back.default_sort_then, s.default_sort_then, "{text}");
+        // making a single column sort the default again clears the extra columns from the file
+        let mut single = back;
+        single.default_sort_then.clear();
+        assert!(!toml::to_string_pretty(&single).unwrap().contains("default_sort_then"));
+    }
+
     #[test]
     fn search_max_results_defaults_and_survives_save_and_load() {
         let mut settings = super::Settings::parse_lenient("").unwrap();
@@ -3415,9 +3506,19 @@ mod tests {
     }
 
     #[test]
+    fn the_start_reads_the_renderer_from_the_settings_text() {
+        use super::{RendererPref as P, text_renderer_pref};
+        assert_eq!(text_renderer_pref("renderer = \"cpu\"\nlanguage = \"tr\"\n"), P::Cpu);
+        assert_eq!(text_renderer_pref("renderer = \"gpu\"\n"), P::Gpu);
+        assert_eq!(text_renderer_pref("renderer = \"auto\"\n"), P::Auto);
+        assert_eq!(text_renderer_pref("language = \"tr\"\n"), P::Auto);
+        assert_eq!(text_renderer_pref("not toml {{{"), P::Auto);
+    }
+
+    #[test]
     fn the_dock_stays_on_the_graphics_card_unless_the_user_chose_the_software_renderer() {
         use super::{RendererPref as P, renderer_mode};
-        use gpui_windows::hybrid::RendererMode as M;
+        use gpui_platform_windows::hybrid::RendererMode as M;
         assert_eq!(renderer_mode(P::Auto, false), M::Auto, "the file manager keeps the automatic switch");
         assert_eq!(renderer_mode(P::Auto, true), M::Gpu, "the dock never builds a software device on its own");
         assert_eq!(renderer_mode(P::Cpu, true), M::Cpu, "a choice made on purpose is kept");
@@ -3495,7 +3596,7 @@ mod tests {
         assert_eq!(s.default_view, super::DefaultView::Grid);
     }
 
-    use super::{Settings, SidebarRecyclePlace, ThemePref};
+    use super::{ArchiveOpen, Settings, SidebarRecyclePlace, ThemePref};
 
     #[test]
     fn dock_hide_places_migrates_and_independent_switches_roundtrip() {
@@ -3585,6 +3686,24 @@ mod tests {
 
         let explicit_off = Settings::parse_migrated("hide_tray_icon = false\n").unwrap();
         assert!(!explicit_off.hide_tray_icon);
+    }
+
+    #[test]
+    fn dock_power_skip_confirmation_defaults_off_and_persists_across_roundtrip() {
+        let def = Settings::default();
+        assert!(!def.dock_power_skip_confirmation);
+        let default_toml = toml::to_string_pretty(&def).unwrap();
+        assert!(!default_toml.contains("dock_power_skip_confirmation"), "default settings must not gain dock_power_skip_confirmation key");
+
+        let skipped = Settings { dock_power_skip_confirmation: true, ..def };
+        let text = toml::to_string_pretty(&skipped).unwrap();
+        assert!(text.contains("dock_power_skip_confirmation = true"), "{text}");
+        let back = Settings::parse_migrated(&text).unwrap();
+        assert!(back.dock_power_skip_confirmation);
+
+        let explicit_off = Settings::parse_migrated("dock_power_skip_confirmation = false\n").unwrap();
+        assert!(!explicit_off.dock_power_skip_confirmation);
+        assert!(!Settings::parse_lenient("dock_power_skip_confirmation = \"yes\"\n").unwrap().dock_power_skip_confirmation, "a wrong value falls back to off");
     }
 
     #[test]
@@ -3691,6 +3810,21 @@ show_hidden = true").unwrap();
         // a settings file written before the switch existed reads as off
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.double_click_closes_tab);
+    }
+
+    #[test]
+    fn archives_open_here_unless_the_user_chose_otherwise() {
+        assert_eq!(Settings::default().archives_open_in, ArchiveOpen::Here, "a settings file written before the other pane existed opens archives as it did");
+        // every choice survives the file, and the new one reads back from a name an older build never wrote
+        for (json, choice) in [
+            ("\"here\"", ArchiveOpen::Here),
+            ("\"new_tab\"", ArchiveOpen::NewTab),
+            ("\"new_window\"", ArchiveOpen::NewWindow),
+            ("\"other_pane\"", ArchiveOpen::OtherPane),
+        ] {
+            assert_eq!(serde_json::from_str::<ArchiveOpen>(json).unwrap(), choice);
+            assert_eq!(serde_json::to_string(&choice).unwrap(), json);
+        }
     }
 }
 
@@ -4401,5 +4535,48 @@ mod hidden_recent_tests {
         assert!(h.hides(r"C:\a.txt", 90), "an older use is the one removed");
         assert!(!h.hides(r"C:\a.txt", 110), "used again later: shown again");
         assert!(!h.hides(r"C:\b.txt", 100), "another path");
+    }
+
+    /// A file that is valid as a whole takes one deserialization; one bad key must still cost only that key.
+    #[test]
+    fn whole_file_fast_path_agrees_with_the_key_by_key_loop() {
+        use super::Settings;
+        let mut s = Settings::default();
+        s.show_hidden = true;
+        s.dismissed_update = Some("9.9.9".into());
+        let good = toml::to_string_pretty(&s).unwrap();
+        let fast = Settings::parse_lenient(&good).unwrap();
+        assert_eq!(toml::to_string_pretty(&fast).unwrap(), good);
+        // the same file with one wrong value: that key falls back, every other one is kept
+        let bad = good.lines().map(|l| if l.starts_with("theme = ") { "theme = \"mor\"" } else { l }).collect::<Vec<_>>().join("\n");
+        assert!(bad != good, "the test file really has a theme line to spoil");
+        let slow = Settings::parse_lenient(&bad).unwrap();
+        assert!(slow.show_hidden && slow.dismissed_update.as_deref() == Some("9.9.9"));
+    }
+
+    /// Measurement for the perf review (finding 3): `cargo test -p rf-app --lib settings_parse_timing --release -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn settings_parse_timing() {
+        use super::Settings;
+        let good = toml::to_string_pretty(&Settings::default()).unwrap();
+        let keys = good.lines().filter(|l| l.contains(" = ")).count();
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            Settings::parse_lenient(&good).unwrap();
+        }
+        let fast = t.elapsed() / 20;
+        // a duplicate-free bad key forces the old key-by-key loop
+        let bad = good.lines().map(|l| if l.starts_with("theme = ") { "theme = \"mor\"" } else { l }).collect::<Vec<_>>().join("\n");
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            Settings::parse_lenient(&bad).unwrap();
+        }
+        let slow = t.elapsed() / 20;
+        let table: toml::Table = toml::from_str(&good).unwrap();
+        let t = std::time::Instant::now();
+        let whole_ok = <Settings as serde::Deserialize>::deserialize(toml::Value::Table(table.clone())).is_ok();
+        eprintln!("top-level keys {}, whole deserialize ok={whole_ok} in {:?}", table.len(), t.elapsed());
+        eprintln!("settings lines ~{keys}: whole-file parse {fast:?}, key-by-key parse {slow:?}");
     }
 }
