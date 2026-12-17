@@ -1533,8 +1533,44 @@ pub mod fileops {
     }
     /// (Windows only: there a name such as `nul` is a device's; here it is a file like any other)
     pub fn device_named(_p: &Path) -> bool { false }
-    pub fn rename(_path: &Path, _new_name: &str) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    /// Renames `path` in place to `new_name`, never over another item: the same promise as Windows', whose
+    /// rename fails rather than replace. A name with a slash would move the item into another folder, so it is refused.
+    pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
+        use std::io::ErrorKind;
+        if new_name.is_empty() || new_name == "." || new_name == ".." || new_name.contains(['/', '\0']) {
+            anyhow::bail!("not a valid name: {new_name:?}");
+        }
+        let to = path.with_file_name(new_name);
+        if to == path {
+            return Ok(true);
+        }
+        match rename_no_replace(path, &to) {
+            Ok(()) => Ok(true),
+            // On a drive that ignores case (a vfat or exfat stick), "photo.jpg" -> "Photo.jpg" names the item
+            // itself, and the kernel reports it as taken: it is the same file, so a plain rename is right.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && same_file(path, &to) => {
+                std::fs::rename(path, &to)?;
+                Ok(true)
+            }
+            // Some file systems (older NFS, some FUSE mounts) have no rename-without-replace: check, then rename.
+            // Another program could create the name in between; that window is as small as we can make it there.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOSYS)) => {
+                if std::fs::symlink_metadata(&to).is_ok() && !same_file(path, &to) {
+                    return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
+                }
+                std::fs::rename(path, &to)?;
+                Ok(true)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    /// The same item on disk (device and inode), links not followed.
+    fn same_file(a: &Path, b: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
     }
     pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         use std::ffi::CString;
@@ -1583,6 +1619,72 @@ pub mod fileops {
         let p = unique_name(dir, stem, ext);
         std::fs::write(&p, b"")?;
         Ok(p)
+    }
+
+    #[cfg(test)]
+    mod rename_tests {
+        use super::rename;
+        use std::path::PathBuf;
+
+        fn scratch(tag: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-linux-rename-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn renames_a_file_and_a_folder() {
+            let d = scratch("ok");
+            std::fs::write(d.join("a.txt"), b"x").unwrap();
+            std::fs::create_dir(d.join("dir")).unwrap();
+            assert!(rename(&d.join("a.txt"), "b.txt").unwrap());
+            assert!(rename(&d.join("dir"), "folder").unwrap());
+            assert_eq!(std::fs::read(d.join("b.txt")).unwrap(), b"x");
+            assert!(d.join("folder").is_dir() && !d.join("a.txt").exists() && !d.join("dir").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn never_replaces_another_item() {
+            let d = scratch("clash");
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            std::fs::write(d.join("b.txt"), b"b").unwrap();
+            assert!(rename(&d.join("a.txt"), "b.txt").is_err());
+            assert_eq!(std::fs::read(d.join("a.txt")).unwrap(), b"a");
+            assert_eq!(std::fs::read(d.join("b.txt")).unwrap(), b"b");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn refuses_names_that_would_move_the_item() {
+            let d = scratch("bad");
+            std::fs::create_dir(d.join("sub")).unwrap();
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            for bad in ["", ".", "..", "sub/a.txt", "../a.txt", "a\0b"] {
+                assert!(rename(&d.join("a.txt"), bad).is_err(), "{bad:?} was accepted");
+            }
+            assert!(d.join("a.txt").exists() && !d.join("sub").join("a.txt").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_same_name_is_a_no_op() {
+            let d = scratch("same");
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            assert!(rename(&d.join("a.txt"), "a.txt").unwrap());
+            assert!(d.join("a.txt").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn only_the_case_changes() {
+            let d = scratch("case");
+            std::fs::write(d.join("photo.jpg"), b"p").unwrap();
+            assert!(rename(&d.join("photo.jpg"), "Photo.jpg").unwrap());
+            assert_eq!(std::fs::read(d.join("Photo.jpg")).unwrap(), b"p");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[cfg(test)]
