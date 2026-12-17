@@ -2500,8 +2500,10 @@ pub mod startrecent {
         std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Microsoft").join("Windows").join("Recent"))
     }
 
+    /// Whether the system keeps a list of recent items. Home's note for "off" sends the user to Windows Settings, which
+    /// is no advice on Linux: its list lives in `recently-used.xbel`, which is not read yet, so the note stays away.
     pub fn recent_tracking_on() -> bool {
-        false
+        true
     }
 
     pub const BATCH: usize = 6;
