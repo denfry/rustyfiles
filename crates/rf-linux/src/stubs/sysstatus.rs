@@ -348,6 +348,17 @@ pub mod bluetooth {
         Subscription::new(|| {})
     }
 
+    /// Who follows Bluetooth (Windows reads less often for HyperIsland); nothing is read on Linux yet.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Pace {
+        Panel,
+        Background,
+    }
+
+    pub fn subscribe_paced(_pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Subscription {
+        subscribe(callback)
+    }
+
     pub fn read_once() -> BluetoothSnapshot {
         BluetoothSnapshot::default()
     }

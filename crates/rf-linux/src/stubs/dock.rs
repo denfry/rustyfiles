@@ -3815,12 +3815,13 @@ pub mod power {
             }
         }
 
-        pub fn choose(self, action: Action) -> (Menu, Step) {
+        pub fn choose(self, action: Action, skip_confirmation: bool) -> (Menu, Step) {
+            let ask = !skip_confirmation && action.needs_confirmation();
             match self {
                 Menu::Closed => (Menu::Closed, Step::Asking),
-                Menu::Open if action.needs_confirmation() => (Menu::Confirming(action), Step::Asking),
+                Menu::Open if ask => (Menu::Confirming(action), Step::Asking),
                 Menu::Open => (Menu::Closed, Step::Run(action)),
-                Menu::Confirming(_) if action.needs_confirmation() => (Menu::Confirming(action), Step::Asking),
+                Menu::Confirming(_) if ask => (Menu::Confirming(action), Step::Asking),
                 Menu::Confirming(_) => (Menu::Closed, Step::Run(action)),
             }
         }

@@ -133,6 +133,11 @@ mod themes_market;
 mod thumb_cache;
 mod workspace;
 
+// On Linux the shim that stands in for rf-gpui's Windows layer also answers to that layer's name: Cargo takes one source per
+// dependency name for every target, so it cannot be named gpui_platform_windows in Cargo.toml as well.
+#[cfg(target_os = "linux")]
+extern crate gpui_windows as gpui_platform_windows;
+
 use std::path::PathBuf;
 
 use gpui_kit::component::TitleBar;

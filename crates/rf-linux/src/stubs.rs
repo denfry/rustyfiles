@@ -190,3 +190,8 @@ pub mod cursor_blur;
 pub mod ocr;
 pub mod openwith;
 pub mod picker_uia;
+
+/// Windows' guard against floating-point exceptions raised in shell code; Linux loads no shell code.
+pub mod fp_guard {
+    pub fn install() {}
+}

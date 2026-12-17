@@ -1361,6 +1361,11 @@ pub mod fileactions {
 }
 
 pub mod fileinfo {
+    /// Runs `read` (reading a file for its details); on Windows the file's access time is put back after it. Linux mounts
+    /// are relatime or noatime, and the reads the details make leave the access time alone, so nothing is put back here.
+    pub fn keeping_access_time<T>(_path: &std::path::Path, read: impl FnOnce() -> T) -> T {
+        read()
+    }
     use std::path::Path;
 
     pub const ARCHIVE: u32 = 0x20;
@@ -1572,6 +1577,20 @@ pub mod fileops {
             _ => false,
         }
     }
+    /// A copy or move of a folder into a folder inside it: refused before anything is written.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct IntoOwnFolder {
+        pub folder: PathBuf,
+    }
+
+    impl std::fmt::Display for IntoOwnFolder {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "The destination folder is a subfolder of the source folder ({}). Nothing was changed.", self.folder.display())
+        }
+    }
+
+    impl std::error::Error for IntoOwnFolder {}
+
     pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;

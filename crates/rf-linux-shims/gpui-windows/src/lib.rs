@@ -53,6 +53,8 @@ pub mod hybrid {
     }
     pub fn set_mode(_mode: RendererMode) {}
     pub fn set_fast_start(_on: bool) {}
+    pub fn set_auto_policy(_on: bool) {}
+    pub fn watch_load(_on: bool) {}
     pub fn gpu_device_ms() -> Option<u32> {
         None
     }
