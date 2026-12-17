@@ -13,6 +13,7 @@ mod inotify;
 pub mod lockers;
 pub mod openwith;
 pub mod platform;
+pub mod recent;
 mod stubs;
 mod thumbnails;
 

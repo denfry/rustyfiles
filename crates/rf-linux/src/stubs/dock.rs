@@ -2497,7 +2497,8 @@ pub mod startrecent {
     }
 
     pub fn recent_dir() -> Option<PathBuf> {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Microsoft").join("Windows").join("Recent"))
+        // (Linux: the folder of the desktop's recently-used.xbel, watched so Home's Recent follows it)
+        crate::recent::dir()
     }
 
     /// Whether the system keeps a list of recent items. Home's note for "off" sends the user to Windows Settings, which
