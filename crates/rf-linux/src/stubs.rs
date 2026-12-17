@@ -486,7 +486,9 @@ pub mod dock {
     pub mod startrecent {
         use std::path::PathBuf;
         pub fn recent_dir() -> Option<PathBuf> { None }
-        pub fn recent_tracking_on() -> bool { false }
+        /// Whether the system keeps a list of recent items. Home's note for "off" sends the user to Windows Settings, which
+        /// is no advice on Linux: its list lives in `recently-used.xbel`, which is not read yet, so the note stays away.
+        pub fn recent_tracking_on() -> bool { true }
     }
     pub mod startuser {
         pub fn current_sid() -> Option<String> { None }
