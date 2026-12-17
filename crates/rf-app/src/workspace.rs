@@ -4596,6 +4596,9 @@ impl Workspace {
                             crate::glass::LensShape::Tab { radius: f32::from(theme::RADIUS) },
                         ))
                     })
+                    // the active tab names its colour too: an inherited one is the platform's default, white on Linux (the title
+                    // of the active tab was not seen there)
+                    .when(active, |d| d.text_color(p.text))
                     .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
                     // a narrow tab gives its icon's room to its name (issue 279: at the narrowest a tab showed only its icon and "…";
                     // the path is in its tip)
