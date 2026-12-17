@@ -119,9 +119,19 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
         std::os::unix::fs::symlink(target, dst)?;
         return Ok(true);
     }
-    let mut from = std::fs::File::open(src)?;
+    let from = std::fs::File::open(src)?;
     let tmp = dst.with_file_name(format!(".{}.rf-part", dst.file_name().unwrap_or_default().to_string_lossy()));
-    let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
+    let done = write_part(from, dst, &tmp, &md, run);
+    // (a copy that failed half way, an unsupported call or a full disk, left its part file in the destination)
+    if !matches!(done, Ok(true)) {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Writes `from` into `tmp`, gives it `md`'s mode and times, and renames it to `dst`. `Ok(false)`: cancelled.
+fn write_part(mut from: std::fs::File, dst: &Path, tmp: &Path, md: &std::fs::Metadata, run: &mut Run) -> std::io::Result<bool> {
+    let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(tmp)?;
     let mut buf = vec![0u8; 1 << 20];
     let limit = run.tracker.limit.load(Ordering::Relaxed);
     let started = std::time::Instant::now();
@@ -129,7 +139,7 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     loop {
         if run.cancelled() {
             drop(to);
-            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(tmp);
             return Ok(false);
         }
         let n = from.read(&mut buf)?;
@@ -147,13 +157,17 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
             }
         }
     }
-    to.set_permissions(std::fs::Permissions::from_mode(md.mode() & 0o7777))?;
+    // (a share or a FAT disk keeps no Unix modes: GVfs and vfat refuse the change with EOPNOTSUPP or EPERM, and the copy is
+    // good without it, as cp's is; it failed the whole copy onto an SMB share)
+    if let Err(e) = to.set_permissions(std::fs::Permissions::from_mode(md.mode() & 0o7777)) {
+        log::debug!("copy: {} keeps the default mode: {e}", dst.display());
+    }
     if let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
         let _ = to.set_times(std::fs::FileTimes::new().set_accessed(a).set_modified(m));
     }
     to.sync_all().ok();
     drop(to);
-    std::fs::rename(&tmp, dst)?;
+    std::fs::rename(tmp, dst)?;
     Ok(true)
 }
 
@@ -495,6 +509,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_copy_that_fails_half_way_leaves_no_part_file() {
+        let d = scratch("part");
+        std::fs::write(d.join("a"), b"x").unwrap();
+        // the destination is a folder with something in it: the copy's last step, the rename, fails
+        std::fs::create_dir_all(d.join("dst/inside")).unwrap();
+        let t = tracker();
+        let mut run = Run { tracker: &t, done_items: 0, total_items: 1, done_bytes: 0, total_bytes: 1, errors: Vec::new() };
+        assert!(copy_file(&d.join("a"), &d.join("dst"), &mut run).is_err());
+        assert!(!d.join(".dst.rf-part").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
