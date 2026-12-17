@@ -3488,9 +3488,26 @@ pub mod recycle {
         pub skipped: usize,
         pub errors: usize,
     }
-    pub fn items_by_keys(_keys: &[String]) -> anyhow::Result<Vec<RecycleItem>> { Ok(Vec::new()) }
-    pub fn latest_item() -> anyhow::Result<Option<RecycleItem>> { Ok(None) }
-    pub fn load_records(_batch: usize, _cancel: &dyn Fn() -> bool, _on_batch: &mut dyn FnMut(Vec<RecycleItem>)) -> anyhow::Result<Listing> { Ok(Listing::default()) }
+    /// The items of the bin whose keys are `keys` (what the undo of a delete asks for); a key the bin no longer has is left out.
+    pub fn items_by_keys(keys: &[String]) -> anyhow::Result<Vec<RecycleItem>> {
+        Ok(list()?.into_iter().filter(|i| keys.contains(&rf_core::recycle_bin::key_of(&i.parsing_path))).collect())
+    }
+    /// The item deleted last ("Restore last deleted").
+    pub fn latest_item() -> anyhow::Result<Option<RecycleItem>> {
+        Ok(list()?.into_iter().max_by_key(|i| i.deleted_ms))
+    }
+    /// The bin's rows in batches, for its page: the home trash is one folder of `.trashinfo` records, read whole by [`list`]
+    /// (the page showed an empty bin while this was a stub, with the items in the trash).
+    pub fn load_records(batch: usize, cancel: &dyn Fn() -> bool, on_batch: &mut dyn FnMut(Vec<RecycleItem>)) -> anyhow::Result<Listing> {
+        let items = list()?;
+        for chunk in items.chunks(batch.max(1)) {
+            if cancel() {
+                break;
+            }
+            on_batch(chunk.to_vec());
+        }
+        Ok(Listing::default())
+    }
     pub fn is_full() -> Option<bool> { None }
 }
 
