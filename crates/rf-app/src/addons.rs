@@ -102,9 +102,29 @@ pub struct Installed {
     pub exe: String,
 }
 
-/// This machine's processor as the list names it.
+/// This machine as the list names it: the processor, and on another system than Windows the system too ("linux-x64"; the Mac
+/// app reads "macos-arm64"). The bare "x64" and "arm64" are Windows builds: a Linux copy that took them installed a Windows
+/// program that could not start, and then showed the add-on's menu items as if it worked.
 pub fn arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
+    platform_key(std::env::consts::OS, cfg!(target_arch = "aarch64"))
+}
+
+/// [`arch`] for a given system and processor. A system the list has no builds for gets a key no list names. Pure.
+fn platform_key(os: &str, arm: bool) -> &'static str {
+    match (os, arm) {
+        ("windows", false) => "x64",
+        ("windows", true) => "arm64",
+        ("macos", false) => "macos-x64",
+        ("macos", true) => "macos-arm64",
+        ("linux", false) => "linux-x64",
+        ("linux", true) => "linux-arm64",
+        _ => "other",
+    }
+}
+
+/// The program at the top of an add-on's zip: `<id>.exe` on Windows, `<id>` elsewhere.
+fn program_name(id: &str) -> String {
+    if cfg!(windows) { format!("{id}.exe") } else { id.to_string() }
 }
 
 impl AddonInfo {
@@ -193,8 +213,9 @@ fn desktop_link(id: &str) -> Option<PathBuf> {
 }
 
 /// Whether `id` can have a desktop shortcut (a windowed add-on that is installed) and has none yet. A file check.
+/// Windows only: the shortcut is a `.lnk`, and elsewhere it came out as a symlink named `.lnk`.
 pub fn can_add_desktop_link(id: &str) -> bool {
-    !keeps_own_folder() && installed(id).is_some() && desktop_link(id).is_some_and(|l| !l.exists())
+    cfg!(windows) && !keeps_own_folder() && installed(id).is_some() && desktop_link(id).is_some_and(|l| !l.exists())
 }
 
 /// Puts a shortcut of `id` on the desktop. Blocking (COM): off the interface thread. Later updates keep it pointing at the
@@ -209,7 +230,8 @@ pub fn add_desktop_link(id: &str) -> Result<(), String> {
 /// shortcuts where the user made one. Blocking (COM, a few small files): off the interface thread. A test copy and the portable
 /// copy leave the Start menu and the desktop alone.
 pub fn sync_start_entries() {
-    if keeps_own_folder() {
+    // (the Start menu and `.lnk` shortcuts are Windows': elsewhere there is nothing to keep in line)
+    if !cfg!(windows) || keeps_own_folder() {
         return;
     }
     let start = start_menu_dir();
@@ -333,7 +355,9 @@ pub(crate) fn valid_version(v: &str) -> bool {
 pub fn installed(id: &str) -> Option<Installed> {
     let d = dir_of(id)?;
     let i: Installed = serde_json::from_slice(&std::fs::read(d.join(INSTALLED)).ok()?).ok()?;
-    (valid_version(&i.version) && !i.exe.contains(['/', '\\', ':']) && d.join(&i.version).join(&i.exe).is_file()).then_some(i)
+    // (the program must be this system's: a Windows build a Linux copy installed before `arch` named the system counts as not
+    // installed, so the page offers this system's build, or says there is none, instead of a menu item that starts nothing)
+    (valid_version(&i.version) && i.exe == program_name(id) && d.join(&i.version).join(&i.exe).is_file()).then_some(i)
 }
 
 /// The folder name of an add-on's browser extension, beside its version folders.
@@ -674,10 +698,19 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e.to_string());
     }
-    let exe = format!("{}.exe", info.id);
+    let exe = program_name(&info.id);
     if !staging.join(&exe).is_file() {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(format!("{exe} is not in the zip"));
+    }
+    // (the zip's Unix permission bits do not come through the unpacking: the program is made runnable here)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(staging.join(&exe), std::fs::Permissions::from_mode(0o755)) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e.to_string());
+        }
     }
     let target = dir.join(&info.version);
     let _ = std::fs::remove_dir_all(&target);
@@ -1017,7 +1050,8 @@ mod tests {
     fn a_list_is_read_and_the_machines_file_is_picked() {
         let m: Manifest = serde_json::from_str(
             r#"{"addons":[{"id":"hyperdownload","name":"HyperDownload","version":"0.1.0","license":"MIT","source":"https://github.com/gelenmedya/hyperdownload",
-               "files":{"x64":{"url":"https://x/a-x64.zip","sha256":"ab","size":10},"arm64":{"url":"https://x/a-arm64.zip","sha256":"cd"}}}]}"#,
+               "files":{"x64":{"url":"https://x/a-x64.zip","sha256":"ab","size":10},"arm64":{"url":"https://x/a-arm64.zip","sha256":"cd"},
+               "linux-x64":{"url":"https://x/a-linux-x64.zip","sha256":"ef"},"linux-arm64":{"url":"https://x/a-linux-arm64.zip","sha256":"01"}}}]}"#,
         )
         .unwrap();
         let a = &m.addons[0];
@@ -1025,6 +1059,22 @@ mod tests {
         // a list from a later version with fields this one does not know is still read
         let later: Manifest = serde_json::from_str(r#"{"addons":[{"id":"x","name":"X","version":"1","license":"MIT","source":"s","new":1}],"more":true}"#).unwrap();
         assert!(later.addons[0].file().is_none());
+    }
+
+    /// Each system takes its own builds from the list: Windows the bare processor names it always read, a Linux copy never those.
+    #[test]
+    fn the_list_is_read_for_this_system_and_processor() {
+        assert_eq!(super::platform_key("windows", false), "x64");
+        assert_eq!(super::platform_key("windows", true), "arm64");
+        assert_eq!(super::platform_key("linux", false), "linux-x64");
+        assert_eq!(super::platform_key("linux", true), "linux-arm64");
+        assert_eq!(super::platform_key("macos", true), "macos-arm64");
+        assert_eq!(super::platform_key("freebsd", false), "other");
+        let windows_only: Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":"","files":{"x64":{"url":"https://x/a.zip","sha256":"ab"},"arm64":{"url":"https://x/b.zip","sha256":"cd"}}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(windows_only.addons[0].file().is_some(), cfg!(windows));
     }
 
     #[test]
@@ -1037,9 +1087,9 @@ mod tests {
         // a zip with the program in it
         let src = tmp.join("src");
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("demo.exe"), b"MZ demo").unwrap();
+        std::fs::write(src.join(program_name("demo")), b"MZ demo").unwrap();
         let zip = tmp.join("demo.zip");
-        rf_archive::compress(&[src.join("demo.exe")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        rf_archive::compress(&[src.join(program_name("demo"))], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
         let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, screenshots: Vec::new() };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
@@ -1049,7 +1099,20 @@ mod tests {
         info.files.get_mut(arch()).unwrap().sha256 = sha.to_uppercase();
         let got = install(&info, &|_, _| {}, &|| false).unwrap();
         assert_eq!(installed("demo"), Some(got));
-        assert!(program("demo").unwrap().ends_with("0.1.0/demo.exe") || program("demo").unwrap().ends_with(r"0.1.0\demo.exe"));
+        assert_eq!(program("demo").unwrap(), root().unwrap().join("demo").join("0.1.0").join(program_name("demo")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(program("demo").unwrap()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "the program is runnable: {mode:o}");
+        }
+        // a program of another system's name (a Windows build a Linux copy took before) counts as not installed
+        let dir = root().unwrap().join("demo");
+        let foreign = if cfg!(windows) { "demo" } else { "demo.exe" };
+        std::fs::write(dir.join("0.1.0").join(foreign), b"x").unwrap();
+        std::fs::write(dir.join(INSTALLED), format!(r#"{{"version":"0.1.0","exe":"{foreign}"}}"#)).unwrap();
+        assert!(installed("demo").is_none());
+        install(&info, &|_, _| {}, &|| false).unwrap();
         // an update replaces it and the old version's folder goes
         info.version = "0.2.0".into();
         install(&info, &|_, _| {}, &|| false).unwrap();
