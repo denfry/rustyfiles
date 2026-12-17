@@ -43,7 +43,8 @@
         assert_eq!(wifi_rate("Connected to x\n\trx bitrate: 150.0 MBit/s\n\ttx bitrate: 135.0 MBit/s MCS 6\n"), Some(135));
         assert_eq!(wifi_rate("Not connected.\n"), None);
     }
-    pub fn network_shortcuts() -> Vec<(String, PathBuf)> { Vec::new() }
+    /// Linux: the network places GVfs has connected ("docs on nas"), in the sidebar's Network section.
+    pub fn network_shortcuts() -> Vec<(String, PathBuf)> { crate::gvfs::mounts() }
     pub fn map_drive_dialog(_owner: isize) {}
     pub fn disconnect_drive_dialog(_owner: isize) {}
 

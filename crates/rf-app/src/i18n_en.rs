@@ -392,6 +392,7 @@ pub const EN: &[(&str, &str)] = &[
     ("FTP bağlantısı", "FTP connection"),
     ("FTP listeleme", "FTP listing"),
     ("sunucuya bağlanılamadı", "couldn't connect to the server"),
+    ("Could not connect to the network place", "Could not connect to the network place"),
     ("sunucu adı çözülemedi", "server name not resolved"),
     ("parola yanlış", "wrong password"),
     ("kullanıcı adı yanlış", "wrong user name"),

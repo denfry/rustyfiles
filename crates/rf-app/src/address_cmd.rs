@@ -53,6 +53,27 @@ impl Workspace {
     ///
     /// Called by the Enter handler of the address field only.
     pub(super) fn enter_address_text(&mut self, text: String, from_completion: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Linux: a network address (smb://server/share, sftp://host/) is connected through GVfs first, off the UI thread, and
+        // the folder GVfs shows it at is opened; the sidebar's network places are read again to list it
+        #[cfg(target_os = "linux")]
+        if rf_win::gvfs::is_uri(&text) {
+            let uri = text.trim().to_string();
+            let work = cx.background_spawn(async move { rf_win::gvfs::mount(&uri, Duration::from_secs(30)) });
+            self.focus_active(window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let result = work.await;
+                let _ = this.update_in(cx, |ws, window, cx| match result {
+                    Ok(dir) => {
+                        ws.places.update(cx, |p, cx| p.refresh(cx));
+                        ws.navigate(Location::Path(dir), window, cx);
+                    }
+                    Err(e) => crate::prompt::notice(crate::t!("Could not connect to the network place"), format!("{e:#}"), window, cx),
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
         let Some(loc) = parse_location(&text) else {
             self.focus_active(window, cx);
             cx.notify();
