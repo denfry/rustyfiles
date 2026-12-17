@@ -29,6 +29,19 @@ const HOST_KEYS: &[&str] = &[
     r"Software\Chromium\NativeMessagingHosts",
 ];
 
+/// Linux has no registry: each Chromium browser reads its hosts from `NativeMessagingHosts` in its own config folder (the same
+/// folders the add-on's `--register` writes to).
+#[cfg(target_os = "linux")]
+const LINUX_HOST_DIRS: &[&str] = &["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge", "vivaldi"];
+
+/// The `NativeMessagingHosts` folders of the Chromium browsers installed here (those whose config folder is there: no folder is
+/// made for a browser the person does not have).
+#[cfg(target_os = "linux")]
+fn linux_host_dirs() -> Vec<PathBuf> {
+    let Some(config) = dirs::config_dir() else { return Vec::new() };
+    LINUX_HOST_DIRS.iter().map(|d| config.join(d)).filter(|d| d.is_dir()).map(|d| d.join("NativeMessagingHosts")).collect()
+}
+
 /// After the add-on is installed (and at each start of it): the browser host's files beside the program (`host.json`: this
 /// rustyfiles' data folder, the Downloads folder and its own exe, so that the host started by a browser finds the same running
 /// program and shows its downloads here) and the browsers' registration of the host (current user's registry, its own keys only).
@@ -89,6 +102,12 @@ pub fn register_host_with(settings: &crate::settings::Settings) {
             let _ = k.set_string("", manifest_path.to_string_lossy().as_ref());
         }
     }
+    // (on Linux the browsers read a copy in their own folders, written after the add-on's for the reason above)
+    #[cfg(target_os = "linux")]
+    for folder in linux_host_dirs() {
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
+        let _ = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(folder.join(format!("{HOST_NAME}.json")), bytes));
+    }
 }
 
 /// Whether the browsers' manifest beside the add-on allows every extension id this rustyfiles knows. Pure.
@@ -139,6 +158,10 @@ pub fn unregister_host() {
             let _ = k.remove_tree(HOST_NAME);
         }
     }
+    #[cfg(target_os = "linux")]
+    for folder in linux_host_dirs() {
+        let _ = std::fs::remove_file(folder.join(format!("{HOST_NAME}.json")));
+    }
 }
 
 /// A browser the extension can be loaded into by hand: its name and its program.
@@ -149,6 +172,7 @@ pub struct Browser {
 
 /// The Chromium browsers installed here (the ones the host is registered for and Windows knows a program path of). Firefox is
 /// not among them: it takes the extension as a package of its own, another way (the add-on's README).
+#[cfg(not(target_os = "linux"))]
 pub fn browsers() -> Vec<Browser> {
     // (name, program, a folder its path must have, for a program name that is not the browser's own)
     // Yandex Browser, Vivaldi, Opera and Opera GX read the hosts from Chromium's and Chrome's keys (both in [`HOST_KEYS`]; their
@@ -168,17 +192,46 @@ pub fn browsers() -> Vec<Browser> {
         .collect()
 }
 
+/// The Chromium browsers installed here, on Linux: the ones the host is registered for ([`LINUX_HOST_DIRS`]) whose program is on
+/// the PATH. Without them the extension's card had no button at all, as Windows' "App Paths" are not there to ask.
+#[cfg(target_os = "linux")]
+pub fn browsers() -> Vec<Browser> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    linux_browsers_in(&std::env::split_paths(&path).collect::<Vec<_>>())
+}
+
+/// [`browsers`] in the given folders. Each browser's program names are tried in order (a distribution's own name first).
+#[cfg(target_os = "linux")]
+fn linux_browsers_in(folders: &[PathBuf]) -> Vec<Browser> {
+    const KNOWN: [(&str, &[&str]); 5] = [
+        ("Chrome", &["google-chrome-stable", "google-chrome"]),
+        ("Chromium", &["chromium", "chromium-browser"]),
+        ("Edge", &["microsoft-edge-stable", "microsoft-edge"]),
+        ("Brave", &["brave-browser", "brave"]),
+        ("Vivaldi", &["vivaldi-stable", "vivaldi"]),
+    ];
+    KNOWN
+        .iter()
+        .filter_map(|&(name, programs)| {
+            programs.iter().find_map(|p| folders.iter().map(|f| f.join(p)).find(|f| f.is_file())).map(|exe| Browser { name, exe })
+        })
+        .collect()
+}
+
 /// Opera GX is `opera.exe` too, and Windows keeps one entry for the name: the one installed last. Its folder tells which. Pure.
+#[cfg(not(target_os = "linux"))]
 fn opera_name(name: &'static str, exe: &Path) -> &'static str {
     if name == "Opera" && (in_folder(exe, Some("opera gx")) || in_folder(exe, Some("operagx"))) { "Opera GX" } else { name }
 }
 
 /// Whether a program's path has a folder named like `folder` (any case), or `folder` is none. Pure.
+#[cfg(not(target_os = "linux"))]
 fn in_folder(path: &Path, folder: Option<&str>) -> bool {
     folder.is_none_or(|f| path.components().any(|c| c.as_os_str().to_string_lossy().to_lowercase().starts_with(f)))
 }
 
 /// A program's path from Windows' "App Paths" (the user's entry first, then the machine's), when the file is there.
+#[cfg(not(target_os = "linux"))]
 fn app_path(exe: &str) -> Option<PathBuf> {
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
     [windows_registry::CURRENT_USER, windows_registry::LOCAL_MACHINE]
@@ -755,6 +808,7 @@ mod tests {
         assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn a_plain_browser_exe_counts_only_from_yandex_s_folder() {
         use std::path::Path;
@@ -764,6 +818,23 @@ mod tests {
         assert!(super::in_folder(Path::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe"), None));
     }
 
+    /// On Linux a browser is found by its program on the PATH, under the first of its names that is there; one that is not there
+    /// gets no button.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_browsers_are_found_on_the_path() {
+        let tmp = std::env::temp_dir().join(format!("rf-hd-browsers-{}", std::process::id()));
+        let (a, b) = (tmp.join("a"), tmp.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(b.join("chromium-browser"), b"").unwrap();
+        std::fs::write(a.join("brave-browser"), b"").unwrap();
+        let found: Vec<(&str, std::path::PathBuf)> = super::linux_browsers_in(&[a.clone(), b.clone()]).into_iter().map(|x| (x.name, x.exe)).collect();
+        assert_eq!(found, vec![("Chromium", b.join("chromium-browser")), ("Brave", a.join("brave-browser"))]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn opera_gx_is_told_from_opera_by_its_folder() {
         use std::path::Path;
