@@ -42,6 +42,7 @@ pub fn set_media_events(_cb: impl Fn(MediaEvent) + Send + 'static) {}
 pub fn media_play(_owner: isize, _path: &Path, _rect: Option<RECT>) {}
 pub fn media_play_from(_owner: isize, _path: &Path, _rect: Option<RECT>, _from: Option<f64>) {}
 pub fn media_pause() {}
+pub fn media_set_sound(_volume: f32, _muted: bool) {}
 pub fn media_toggle() -> Option<bool> { None }
 pub fn media_seek(_fraction: f64) {}
 pub fn media_reposition(_rect: RECT) {}
