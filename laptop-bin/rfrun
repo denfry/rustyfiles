@@ -1,0 +1,6 @@
+#!/bin/bash
+# start the test build on the Xvfb display with its own config; $1 = folder
+pkill -x rustyfiles; ~/bin/hx start >/dev/null; sleep 1
+rm -rf ~/dev/run-cfg; mkdir -p ~/dev/run-cfg
+~/bin/hx run env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_RUNTIME_DIR=/run/user/1000 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json RUSTYFILES_CONFIG_DIR=$HOME/dev/run-cfg RUSTYFILES_MULTI_INSTANCE=1 $HOME/dev/rustyfiles/target/fast/rustyfiles "$@" >/dev/null
+sleep 12

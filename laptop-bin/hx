@@ -1,0 +1,17 @@
+#!/bin/bash
+# Headless X11 (Xvfb) for testing rustyfiles with real mouse input.
+#   hx start | hx stop | hx run CMD... | hx shot OUT.png | hx click X Y [right|double] | hx move X Y | hx drag X1 Y1 X2 Y2 | hx type TEXT | hx key KEY... | hx wins
+export DISPLAY=:99
+case "$1" in
+start) pkill -x Xvfb 2>/dev/null; sleep 0.3; setsid Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp > /tmp/rf-xvfb.log 2>&1 < /dev/null &
+       sleep 1; xsetroot -solid "#1e1e2e" 2>/dev/null; echo started;;
+stop) pkill -x Xvfb;;
+run) shift; setsid env -u WAYLAND_DISPLAY "$@" >> /tmp/rf-hx-app.log 2>&1 < /dev/null & echo pid $!;;
+shot) import -window root "${2:-/tmp/hx.png}" && echo "${2:-/tmp/hx.png}";;
+move) xdotool mousemove $2 $3;;
+click) xdotool mousemove $2 $3; sleep 0.1; B=1; [ "$4" = right ] && B=3; R=1; [ "$4" = double ] && R=2; xdotool click --repeat $R --delay 60 $B;;
+drag) xdotool mousemove $2 $3 mousedown 1; for s in 1 2 3 4 5 6 7 8 9 10; do xdotool mousemove $(( $2 + ($4-$2)*s/10 )) $(( $3 + ($5-$3)*s/10 )); sleep 0.03; done; xdotool mouseup 1;;
+type) shift; xdotool type --delay 30 -- "$*";;
+key) shift; xdotool key --delay 80 "$@";;
+wins) for w in $(xdotool search --onlyvisible --name . 2>/dev/null); do echo "$w $(xdotool getwindowname $w) $(xdotool getwindowgeometry $w | tr -s " \n" " " | cut -d" " -f4,8)"; done;;
+esac
