@@ -19,6 +19,7 @@ pub mod sftp;
 #[path = "../../rf-win/src/tr.rs"]
 pub mod tr;
 pub mod platform;
+pub mod recent;
 mod stubs;
 mod thumbnails;
 
