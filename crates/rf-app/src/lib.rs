@@ -6,6 +6,8 @@ extern crate rf_linux as rf_win;
 #[path = "shell/desktop/typeahead.rs"]
 pub mod desktop_typeahead;
 #[cfg(target_os = "linux")]
+mod linux_clipboard;
+#[cfg(target_os = "linux")]
 mod linux_stubs;
 #[cfg(target_os = "linux")]
 pub use linux_stubs::{dock, shell, video_thumb};
