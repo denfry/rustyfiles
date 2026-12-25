@@ -14,7 +14,10 @@ pub mod app_icon {
     pub fn apply_to_windows(_wanted: Option<&str>) -> usize { 0 }
 }
 
-pub mod apps_direct {}
+pub mod apps_direct {
+    use std::path::PathBuf;
+    pub fn start_menu_roots() -> Vec<PathBuf> { Vec::new() }
+}
 
 pub mod appvolume {
     pub fn wheel_lines() -> u32 { 3 }
@@ -761,7 +764,45 @@ pub mod jumplist {
     pub fn set(_exe: &Path, _tasks: &[(&str, &str)], _categories: &[Category]) -> anyhow::Result<()> { Ok(()) }
 }
 
-pub mod jumplists {}
+pub mod jumplists {
+    use std::path::PathBuf;
+    #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct AppKey {
+        pub aumid: Option<String>,
+        pub exe: Option<PathBuf>,
+    }
+    impl AppKey {
+        pub fn from_aumid(aumid: impl Into<String>) -> Self {
+            AppKey { aumid: Some(aumid.into()), exe: None }
+        }
+        pub fn from_exe(exe: impl Into<PathBuf>) -> Self {
+            AppKey { aumid: None, exe: Some(exe.into()) }
+        }
+        pub fn from_pin(p: &crate::dock::model::PinnedApp) -> Self {
+            AppKey { aumid: p.aumid.clone(), exe: p.exe.as_ref().map(PathBuf::from) }
+        }
+        pub fn from_dock_app(a: &crate::dock::model::DockApp) -> Self {
+            use crate::dock::model::Launch;
+            let mut k = AppKey::default();
+            let key = a.key.trim();
+            if key.starts_with("pid:") || key.is_empty() {
+            } else if key.contains('\\') || key.contains('/') {
+                k.exe = Some(PathBuf::from(key));
+            } else {
+                k.aumid = Some(key.to_string());
+            }
+            if let Some(Launch::Exe { path, .. }) = &a.launch
+                && k.exe.as_ref().is_none_or(|e| e.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase())
+            {
+                k.exe = Some(path.clone());
+            }
+            k
+        }
+        pub fn is_empty(&self) -> bool {
+            self.aumid.is_none() && self.exe.is_none()
+        }
+    }
+}
 
 pub mod keys {
     pub fn shift_down() -> bool { false }
@@ -1418,6 +1459,16 @@ pub mod statepipe {
 pub mod stayup {}
 
 pub mod switcher {
+    pub mod layout {
+        pub fn fit_picture(src: (i32, i32), boxr: crate::dock::layout::Rect) -> crate::dock::layout::Rect {
+            if src.0 <= 0 || src.1 <= 0 {
+                return boxr;
+            }
+            let k = (boxr.width() as f32 / src.0 as f32).min(boxr.height() as f32 / src.1 as f32).min(1.0);
+            let (w, h) = (((src.0 as f32 * k).round() as i32).max(1), ((src.1 as f32 * k).round() as i32).max(1));
+            crate::dock::layout::Rect::from_xywh(boxr.left + (boxr.width() - w) / 2, boxr.top + (boxr.height() - h) / 2, w, h)
+        }
+    }
     pub mod activate {
         pub trait ActivateOps {}
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1469,7 +1520,68 @@ pub mod taskbar_progress {
     pub fn set(_hwnd: isize, _state: State) {}
 }
 
-pub mod tasklist {}
+pub mod tasklist {
+    use std::path::PathBuf;
+
+    /// One taskbar button's window, as the dock sees it.
+    #[derive(Clone, Debug)]
+    pub struct Task {
+        pub hwnd: isize,
+        pub title: String,
+        pub pid: u32,
+        pub exe: Option<PathBuf>,
+        pub app_id: Option<String>,
+        pub minimized: bool,
+        pub relaunch: Option<Relaunch>,
+    }
+
+    /// What a window asks the taskbar to start for it instead of its own program.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Relaunch {
+        pub program: PathBuf,
+        pub args: String,
+        pub name: Option<String>,
+        pub icon: Option<(PathBuf, i32)>,
+    }
+
+    impl Task {
+        pub fn group(&self) -> String {
+            match (&self.app_id, &self.exe) {
+                (Some(id), _) => id.to_lowercase(),
+                (None, Some(exe)) => exe.to_string_lossy().to_lowercase(),
+                (None, None) => format!("pid:{}", self.pid),
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Changes {
+        pub list: bool,
+        pub titles: bool,
+        pub active: bool,
+    }
+
+    pub struct TaskWatch;
+
+    pub fn tasks() -> Vec<Task> { Vec::new() }
+    pub fn tasks_on(_all_desktops: bool) -> Vec<Task> { Vec::new() }
+    pub fn grouped(tasks: Vec<Task>) -> Vec<(String, Vec<Task>)> {
+        let mut out: Vec<(String, Vec<Task>)> = Vec::new();
+        for t in tasks {
+            let key = t.group();
+            match out.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, v)) => v.push(t),
+                None => out.push((key, vec![t])),
+            }
+        }
+        out
+    }
+    pub fn process_exe_path(_pid: u32) -> Option<PathBuf> { None }
+    pub fn icon_resource(_text: &str) -> Option<(PathBuf, i32)> { None }
+    pub fn style_is_task(_has_owner: bool, _ex_style: u32) -> bool { false }
+    pub fn relaunch_of(_command: &str, _name: Option<String>) -> Option<Relaunch> { None }
+    pub fn watch(_on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<TaskWatch> { Ok(TaskWatch) }
+}
 pub mod toasts {}
 
 pub mod tray {

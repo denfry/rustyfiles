@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 mod ops;
+pub mod dock;
 pub mod collate;
 pub mod convert_documents;
 mod devices;
