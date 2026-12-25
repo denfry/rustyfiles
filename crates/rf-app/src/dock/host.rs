@@ -1615,6 +1615,8 @@ fn apply_home_reserve(cx: &mut App) {
 fn on_system_event(ev: SystemEvent, cx: &mut App) {
     match ev {
         SystemEvent::LayoutChanged => {
+            #[cfg(target_os = "linux")]
+            publish_linux_displays(cx);
             let scale = cx.try_global::<Host>().and_then(|h| h.area()).map_or(1.0, |(m, _)| m.scale());
             let scale_changed = cx.try_global::<Env>().is_none_or(|e| (e.scale - scale).abs() > 0.001);
             publish_env(scale, cx);
@@ -3090,8 +3092,34 @@ fn open_island<V: Render + 'static>(
     Some((handle.into(), hwnd, entity))
 }
 
+/// Gives the Linux platform layer the displays GPUI knows about (device px rectangles and the primary one). On X11 GPUI reports
+/// one screen; on Wayland `primary_display` is absent, so the first reported display stands in as the home monitor.
+#[cfg(target_os = "linux")]
+fn publish_linux_displays(cx: &App) {
+    fn rect_of(b: Bounds<Pixels>) -> Rect {
+        let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+        Rect::new(x.round() as i32, y.round() as i32, (x + w).round() as i32, (y + h).round() as i32)
+    }
+    let primary = cx.primary_display().map(|d| d.id());
+    let mut list: Vec<(String, Rect, Rect, bool)> = cx
+        .displays()
+        .into_iter()
+        .map(|d| {
+            let id = d.id();
+            (format!("display-{}", u64::from(id)), rect_of(d.bounds()), rect_of(d.visible_bounds()), primary.is_some_and(|p| p == id))
+        })
+        .collect();
+    if !list.is_empty() && !list.iter().any(|(_, _, _, primary)| *primary) {
+        list[0].3 = true;
+    }
+    rf_win::dock::monitors::set_displays(list);
+}
+
 /// The dock process's start (called once, with the settings loaded, after the application is running).
 pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    publish_linux_displays(cx);
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch and opacity when it is made)
     super::look::set_follows_app_theme(prefs.app_theme);
