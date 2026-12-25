@@ -5784,6 +5784,11 @@ impl FolderView {
                 let l = self.layout_now();
                 crate::layouts::set(std::path::Path::new(SEARCH_LAYOUT), l, cx);
             }
+            // a library too, under its .library-ms file (issue 5823: Photos chosen for Pictures was gone after a restart)
+            Location::Library { file, .. } => {
+                let l = self.layout_now();
+                crate::layouts::set(&file, l, cx);
+            }
             // each tag its own, as a folder (issue 254)
             Location::Tag(id) => {
                 let l = self.layout_now();
@@ -13943,6 +13948,8 @@ mod tile_tests {
         assert_eq!(own_layout_key(&Location::Shell { parsing: String::new(), name: String::new() }), None);
         assert_eq!(own_layout_key(&Location::Path(PathBuf::from(r"C:\Photos"))), Some(PathBuf::from(r"C:\Photos")));
         assert_eq!(own_layout_key(&Location::Home), None);
+        let library = PathBuf::from(r"C:\Libraries\Pictures.library-ms");
+        assert_eq!(own_layout_key(&Location::Library { file: library.clone(), name: "Pictures".into() }), Some(library));
         assert_eq!(own_layout_key(&Location::Search { root: PathBuf::from(r"C:\Photos"), query: "jpg".into() }), None);
 
         // Columns view stays on while walking down and up a phone's folder tree, and ends when jumping elsewhere
@@ -13999,6 +14006,8 @@ fn own_layout_key(loc: &Location) -> Option<PathBuf> {
     match loc {
         Location::Path(p) => Some(p.clone()),
         Location::Shell { parsing, .. } if !parsing.is_empty() => Some(PathBuf::from(parsing)),
+        // (its .library-ms file, the library's stable identity: issue 5823)
+        Location::Library { file, .. } => Some(file.clone()),
         _ => None,
     }
 }

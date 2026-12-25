@@ -3,6 +3,8 @@
 pub const EN: &[(&str, &str)] = &[
     ("Win+. ile rustyfiles emoji panelini aç", "Open the rustyfiles emoji panel with Win+."),
     ("rustyfiles çalışırken Dosya Gezgini ile birlikte de kullanabilirsiniz. Pano geçmişini açmaz.", "Works while rustyfiles is running, including alongside File Explorer. Does not turn on clipboard history."),
+    ("Emoji ekledikten sonra paneli açık tut", "Keep the emoji panel open after inserting"),
+    ("Enter veya tıklama ile emoji, kaomoji ya da sembol ekledikten sonra panel açık kalır; kapatmak için Esc’ye basın veya dışına tıklayın. Pano geçmişi öğeleri her zaman kapatır.", "Leaves the panel open after inserting an emoji, kaomoji or symbol with Enter or a click; press Esc or click outside to close it. Clipboard history entries still close the panel."),
     ("Yüzler ve duygular", "Smileys & emotion"),
     ("İnsanlar ve vücut", "People & body"),
     ("Hayvanlar ve doğa", "Animals & nature"),
@@ -1796,6 +1798,14 @@ pub const EN: &[(&str, &str)] = &[
     ("Dock hareket etmez ve cam yerine düz zeminle çizilir: bir oyun ekran kartını meşgul ederken daha az iş yapar.", "The Dock skips its motions and is drawn on a solid fill instead of glass: less work while a game keeps the graphics card busy."),
     ("Explorer pencereleri rustyfiles'a taşınsın", "Move Explorer windows into rustyfiles"),
     ("Bir program bir klasörü Explorer'da açınca pencere kapanır ve klasör burada açılır. Bu Bilgisayar ve Denetim Masası Explorer'da kalır.", "When any program opens a folder in Explorer, the window closes and the folder opens here. This PC and Control Panel stay in Explorer."),
+    // rustyfiles pinned to the taskbar with Windows' own question (issue 184)
+    ("Görev çubuğunda rustyfiles", "rustyfiles on the taskbar"),
+    ("Windows önce size sorar. Görev çubuğundaki Dosya Gezgini simgesi yine Dosya Gezgini'ni açabilir.", "Windows asks you first. The File Explorer icon on the taskbar may still open File Explorer."),
+    ("Windows önce size sorar. Görev çubuğundaki Dosya Gezgini simgesi yine Dosya Gezgini'ni açabilir. Bu taşınabilir kopya Başlat menüsüne de eklenir: Windows yalnızca orada olan programları sabitler.", "Windows asks you first. The File Explorer icon on the taskbar may still open File Explorer. This portable copy is added to the Start menu too: Windows pins only programs that are there."),
+    ("rustyfiles sabitlendi. Kaldırmak için görev çubuğundaki simgesine sağ tıklayın.", "rustyfiles is pinned. To unpin it, right-click its icon on the taskbar."),
+    ("Windows'un bu sürümü bunu size bırakıyor: görev çubuğunda açık rustyfiles penceresinin simgesine sağ tıklayıp “Görev çubuğuna sabitle”yi seçin.", "This version of Windows leaves it to you: right-click the icon of the open rustyfiles window on the taskbar and choose “Pin to taskbar”."),
+    ("Windows'un size sorması bekleniyor…", "Waiting for Windows to ask you…"),
+    ("Windows şu anda buna izin vermiyor. Görev çubuğunda açık rustyfiles penceresinin simgesine sağ tıklayıp “Görev çubuğuna sabitle”yi seçin.", "Windows does not allow it at the moment. Right-click the icon of the open rustyfiles window on the taskbar and choose “Pin to taskbar”."),
     ("Tüm grupları daralt", "Collapse all groups"),
     ("Tüm grupları genişlet", "Expand all groups"),
     ("Tüm grupları daralt / genişlet", "Collapse / expand all groups"),

@@ -1208,19 +1208,22 @@ impl DesktopView {
         };
         let label_top = self.map.len(bounds.label_y as f32);
         let label: AnyElement = match (&renaming, &lines) {
-            (Some(inp), _) => rename_frame(p.card_bg, p.accent)
-                .font_family(frame.family.clone())
-                .absolute()
-                .left(px(self.map.len(tl.text_pad as f32 / 2.0)))
-                .top(px(label_top - 2.0))
-                .w(px(w - self.map.len(tl.text_pad as f32)))
-                .h(rf_ui::tokens::input::RENAME_SLOT)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                // left aligned like every other rename box: centred text left the input cursor and the selection
-                // standing away from the letters they belong to, most of all on a long name (issue 4660)
-                .child(RenameSize::caption().single(crate::text_menu::input(inp).appearance(false)))
-                .into_any_element(),
+            // The name wraps in the box under the icon and the box grows down with it (FOCUSED_LINES at most), drawn over the tiles
+            // below so that nothing moves, as Explorer's desktop and the Grid Tiles view do it.
+            (Some(inp), _) => {
+                let line = px(self.map.len(tl.line_h as f32));
+                let box_el = rename_frame(p.card_bg, p.accent)
+                    .font_family(frame.family.clone())
+                    .absolute()
+                    .left(px(self.map.len(tl.text_pad as f32 / 2.0)))
+                    .top(px(label_top - 2.0))
+                    .w(px(w - self.map.len(tl.text_pad as f32)))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(rf_ui::input::Textarea::rename(inp, crate::text_menu::show_at, RenameSize::caption(), Some(line), px(0.)));
+                deferred(box_el).with_priority(1).into_any_element()
+            }
             (None, Some(l)) => {
                 let lh = self.map.len(tl.line_h as f32);
                 let shadow = area.map_or(Shadow::FIXED, |area| {

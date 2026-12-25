@@ -3149,6 +3149,9 @@ fn publish_linux_displays(cx: &App) {
 
 /// The dock process's start (called once, with the settings loaded, after the application is running).
 pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
+    // (this process is started with NUL standard handles, and every program it starts would inherit them: issue 5824)
+    #[cfg(windows)]
+    rf_win::stdhandles::drop_null_std_handles();
     #[cfg(target_os = "linux")]
     publish_linux_displays(cx);
     let prefs = Prefs::of(cx.global::<Settings>());

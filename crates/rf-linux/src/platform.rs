@@ -4281,11 +4281,48 @@ pub mod look {
         pub fn is_raw(_ext: &str) -> bool { false }
         pub fn decode_raw_preview(_path: &Path, _max_side: u32) -> Option<Decoded> { None }
         pub fn dimensions(_path: &Path) -> Option<(u32, u32)> { None }
-        pub fn decode_full(_path: &Path, _max_side: u32) -> anyhow::Result<Decoded> {
-            anyhow::bail!("image decode not implemented on Linux yet")
+        pub fn decode_full(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            decode(path, max_side)
         }
-        pub fn decode_picture(_path: &Path, _max_side: u32) -> anyhow::Result<Decoded> {
-            anyhow::bail!("image decode not implemented on Linux yet")
+        pub fn decode_picture(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            decode(path, max_side)
+        }
+        /// The picture itself on Linux (issue 5784). DirectLook shows a small thumbnail first and then asks here for
+        /// the full picture. This was a stub that always failed, so the thumbnail stayed on screen stretched over
+        /// the window. The decoders are the ones Linux thumbnails already use, with the EXIF turn applied.
+        fn decode(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            if crate::thumbnails::decodable(path) {
+                let img = crate::thumbnails::open_oriented(path)?;
+                let (width, height) = img.dimensions();
+                let frame = crate::thumbnails::to_bgra(&crate::thumbnails::fit(img, max_side.max(16)));
+                return Ok(Decoded { source: DecodedSource::Image, frames: vec![(frame, 0)], orientation: 1, exif: Vec::new(), width, height });
+            }
+            // A type our decoders do not read still gets its largest thumbnail here rather than the small one
+            // DirectLook shows first: a camera RAW preview or a system thumbnailer picture at up to 1024 px.
+            let t = crate::thumbnails::thumbnail(path, max_side.min(1024))
+                .ok_or_else(|| anyhow::anyhow!("no picture could be made for {}", path.display()))?;
+            let (width, height) = (t.width, t.height);
+            Ok(Decoded { source: DecodedSource::ShellThumbnail, frames: vec![(t, 0)], orientation: 1, exif: Vec::new(), width, height })
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn a_linux_picture_decodes_at_its_own_size_not_the_thumbnail_size() {
+                let dir = std::env::temp_dir().join(format!("rf-look-decode-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let p = dir.join("pic.png");
+                image::RgbaImage::from_pixel(800, 400, image::Rgba([10, 20, 30, 255])).save(&p).unwrap();
+                let d = decode_full(&p, 8192).unwrap();
+                assert_eq!((d.width, d.height), (800, 400));
+                assert_eq!((d.frames[0].0.width, d.frames[0].0.height), (800, 400), "the picture itself, not a 256 px thumbnail");
+                let small = decode_full(&p, 256).unwrap();
+                assert_eq!((small.frames[0].0.width, small.frames[0].0.height), (256, 128), "still fitted to the size asked for");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
         pub fn decode_raw_detail(
             _path: &Path,

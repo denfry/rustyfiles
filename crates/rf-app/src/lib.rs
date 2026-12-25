@@ -158,6 +158,8 @@ mod notices;
 mod settings_view;
 mod share;
 #[cfg(windows)]
+mod taskbar_pin;
+#[cfg(windows)]
 mod taskbar_preview;
 #[cfg(windows)]
 mod update_splash;

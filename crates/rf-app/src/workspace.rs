@@ -3950,7 +3950,11 @@ impl Workspace {
         let left = tab.left.read(cx).location().clone();
         let right = if self.picker.is_none() { tab.right.as_ref().map(|r| (r.read(cx).location().clone(), tab.right_active)) } else { None };
         let count = self.tabs.len();
+        // (a duplicate is a new tab asked for, never "the tab already showing it": with "Switch to the tab that already shows a
+        // folder" on, Duplicate only went back to the tab it was asked on, Discord 2026-12-25)
+        self.asked_new_tab = !one_tab_per_window(&left);
         self.open_tab_beside(left, None, true, window, cx);
+        self.asked_new_tab = false;
         // (a page that is open once per window may have come to the front instead: nothing was duplicated)
         if self.tabs.len() <= count {
             return;
@@ -6060,7 +6064,9 @@ impl Workspace {
             let show_divider = !active && i + 1 < tab_count && i + 1 != self.active;
             let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;
             let tab_paint = inactive_tab_paint(p, inactive_tab_style, black, show_divider);
-            let tab_h = if self.tab_lens { 32. } else { 28. };
+            // (one closed shape over glass too: a selected tab open at its bottom looked cut off where nothing under the strip
+            // continued it, the owner, 2026-12-25, as issue 168 said of the plain one)
+            let tab_h = 28.;
             let drag = TabDrag {
                 ix: i,
                 title: shown.clone(),
@@ -6098,8 +6104,8 @@ impl Workspace {
                     // A closed shape that stands a little above the strip's bottom (issue 168: "since the base of the tab shape doesn't
                     // rest on anything, it looks strange"): nothing under the strip continues the tab, so a tab open at the bottom
                     // looked cut off. Over glass the selected tab is the engine's lens, whose shape is drawn standing on the strip.
-                    .when(self.tab_lens, |d| d.rounded_t(theme::RADIUS))
-                    .when(!self.tab_lens, |d| d.rounded(theme::RADIUS).mb(px(2.)))
+                    .rounded(theme::RADIUS)
+                    .mb(px(2.))
                     .text_sm()
                     // while the tab moves (tabs open or close beside it, the window is resized) the scene paints the fill itself: the
                     // engine's lens would trail the tab (see glass::LensPhase)
@@ -6302,7 +6308,7 @@ impl Workspace {
             };
             // (the strip above the tab: a press there is a press on the tab; the tab's own presses never reach it, it stops them or
             // they are below the strip's line)
-            let strip_bottom = px((row_h - if self.tab_lens { tab_h } else { tab_h + 2. }).max(0.));
+            let strip_bottom = px((row_h - (tab_h + 2.)).max(0.));
             tabs = if reach_top && strip_bottom > px(0.) {
                 tabs.child(
                     v_flex()
