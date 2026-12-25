@@ -204,3 +204,33 @@ pub fn menu_orphaned(outside: bool, front_is_ours: bool, open_ms: u64) -> bool {
     !front_is_ours && (outside || open_ms >= MENU_FRONT_GRACE_MS)
 }
 pub const MENU_WAIT_MS: u64 = 1_500;
+
+/// What one look at the panel's hold for a program's own menu decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldStep {
+    /// The program has not taken the foreground yet: the panel stays.
+    Waiting,
+    /// The program's menu has the foreground (this window): the panel stays.
+    Held(isize),
+    /// The menu was up and is gone: the panel closes with it.
+    MenuDone,
+    /// The hold is over: the panel's usual rules apply again.
+    Over,
+}
+
+/// The panel's hold for a program's own menu, one look at a time (pure).
+pub fn menu_hold(panel: isize, foreground: isize, held: isize, waited_ms: u64, seen_menu: bool, in_menu: bool, moved_to_menu: bool) -> HoldStep {
+    if held == 0 {
+        if foreground == 0 || foreground == panel {
+            return if waited_ms < MENU_WAIT_MS { HoldStep::Waiting } else { HoldStep::Over };
+        }
+        return HoldStep::Held(foreground);
+    }
+    if foreground == 0 {
+        return HoldStep::Held(held);
+    }
+    if foreground != held {
+        return if moved_to_menu && foreground != panel { HoldStep::Held(foreground) } else { HoldStep::Over };
+    }
+    if seen_menu && !in_menu { HoldStep::MenuDone } else { HoldStep::Held(held) }
+}

@@ -11,3 +11,8 @@ pub fn fit_square(img: &Bgra, px: u32) -> Bgra {
 pub fn icon_bgra_chain(srcs: &[IconSource], px: u32) -> anyhow::Result<Bgra> {
     super::iconload::load_one(srcs, px)
 }
+
+/// The icon handle of a window set by its own program (`WM_GETICON`). None on Linux in stage 1: no window icons are asked for.
+pub(super) fn asked_icon(_hwnd: isize) -> Option<isize> {
+    None
+}

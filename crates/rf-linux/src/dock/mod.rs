@@ -4,10 +4,41 @@
 //! stubs mirroring the Windows API.
 
 pub mod clock;
+pub mod dragkeys;
+pub mod fullscreen;
 pub mod grow;
+pub mod island;
 pub mod model;
+pub mod monitors;
 pub mod panel;
+pub mod startapps;
+pub mod startrecent;
+pub mod startuser;
+pub mod system;
+pub mod thin;
 pub mod tray_strip;
+
+pub mod attention;
+pub mod badges;
+pub mod band_backdrop;
+pub mod calendar;
+pub mod corners;
+pub mod covered;
+pub mod gaps;
+pub mod ghost;
+pub mod iconwatch;
+pub mod lang_hint;
+pub mod launch;
+pub mod power;
+pub mod searchmark;
+pub mod startdrag;
+pub mod startpins;
+pub mod taskmgr;
+pub mod toastpos;
+pub mod triggers;
+pub mod winmove;
+pub mod winops;
+pub mod zoomwatch;
 
 #[path = "../../../rf-win/src/dock/appmenu.rs"]
 pub mod appmenu;
@@ -63,6 +94,7 @@ pub mod tray_tip;
 
 pub use layout::{Islands, Rect, Widths};
 pub use model::{ClickAction, DockApp, DockItem, HiddenPlaces, IconMiddleClick, IconSource, Launch, PinnedApp, Place};
+pub use system::{DockSystem, MonitorInfo, SystemEvent, primary_monitor};
 
 /// The foreground window; none on Linux until window tracking arrives.
 pub fn foreground_root() -> isize {

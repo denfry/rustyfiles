@@ -2334,9 +2334,16 @@ fn edge_held(since: Option<Instant>, now: Instant, wait: Duration) -> bool {
 
 /// The pointer's place on the screen in device px.
 fn cursor_px() -> Option<(i32, i32)> {
-    let mut p = windows::Win32::Foundation::POINT::default();
-    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.ok()?;
-    Some((p.x, p.y))
+    #[cfg(windows)]
+    {
+        let mut p = windows::Win32::Foundation::POINT::default();
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.ok()?;
+        Some((p.x, p.y))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 /// One look at the pointer for auto-hide (see [`autohide_decision`]). False when the watch is to stop.
