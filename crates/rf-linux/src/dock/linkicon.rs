@@ -1,3 +1,6 @@
+//! Linux link-icon helpers: the pure shortcut/icon rules are shared with Windows; on Linux the Start menu roots are
+//! empty and there is no registry to read, so syncing the app icon and refreshing are safe local operations.
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -293,5 +296,14 @@ mod tests {
         );
         assert_eq!(own_app_icon_of(Some(r"C:\icons\missing.ico"), true, |_| false), OwnAppIcon::Default);
         assert_eq!(own_app_icon_of(Some(r"C:\icons\missing.ico"), false, |_| false), OwnAppIcon::Unset);
+    }
+
+    #[test]
+    fn syncing_and_refreshing_on_linux_is_safe_without_a_registry() {
+        set_own_app_icon(Some("  "), true);
+        refresh_now();
+        assert_eq!(own_app_icon_override(), Some(None));
+        set_own_app_icon(None, false);
+        assert_eq!(own_app_icon_override(), None);
     }
 }

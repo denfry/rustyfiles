@@ -28,6 +28,8 @@ libc.workspace = true
 zip.workspace = true
 roxmltree = "0.20"
 encoding_rs = "0.8"
+# freedesktop SVG icon packs and dock icons (already in the tree through rf-app/rf-win)
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 # SFTP (sftp.rs, issue 1379): the Windows build's own, pure Rust; the same crates and features as rf-win
 russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
