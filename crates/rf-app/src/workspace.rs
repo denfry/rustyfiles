@@ -7305,6 +7305,17 @@ impl Workspace {
                 Item::action(t!("Kenar çubuğuna sabitle"), MenuIcon::Lucide(L::Pin), with(|ws, p, _, cx| ws.set_pinned(p, true, cx)))
             },
         ];
+        // Linux: udisks2 mounts internal partitions when they are opened too, so any mounted drive except the root file system
+        // can be unmounted from here, not only removable drives.
+        #[cfg(target_os = "linux")]
+        let unmount = crate::places::eject_letter(&self.places.read(cx).drives, &path);
+        #[cfg(target_os = "linux")]
+        if let Some(letter) = unmount {
+            let weak = me.clone();
+            items.push(Item::action(t!("Sürücüyü ayır"), MenuIcon::Lucide(L::Eject), move |w, cx| {
+                let _ = weak.update(cx, |ws, cx| ws.eject_drive(letter, w, cx));
+            }));
+        }
         if cx.global::<crate::settings::Settings>().sidebar_recent > 0 && crate::folder_history::is_listed(&path) {
             items.push(Item::action(t!("Son klasörlerden kaldır"), MenuIcon::Lucide(L::ListX), with(|_, p, _, cx| {
                 crate::folder_history::forget(Some(&p));
@@ -9275,14 +9286,7 @@ impl Workspace {
         let eject_letter = if rail {
             None
         } else {
-            target.path().and_then(|path| {
-                self.places
-                    .read(cx)
-                    .drives
-                    .iter()
-                    .find(|d| d.root == path && (matches!(d.kind, rf_win::DriveKind::Removable | rf_win::DriveKind::Optical) || d.external))
-                    .map(|d| d.letter)
-            })
+            target.path().and_then(|path| crate::places::eject_letter(&self.places.read(cx).drives, path))
         };
         let eject_id = id.clone();
         let eject_hover = p.pressed;
