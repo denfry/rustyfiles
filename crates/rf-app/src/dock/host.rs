@@ -3183,8 +3183,17 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let Some((monitor, area)) = area else {
         log::error!("dock: this session has no monitor to put the dock on");
         crate::shell::exits::log_exit(crate::shell::exits::Exit::NoMonitor, "");
-        cx.quit();
-        return;
+        #[cfg(target_os = "linux")]
+        {
+            cx.quit();
+            // With no window ever opened GPUI's Linux loop can sit waiting forever; the dock has nothing to show here.
+            std::process::exit(0);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            cx.quit();
+            return;
+        }
     };
     let scale = monitor.scale();
     let size = fitted_factor(&prefs, &monitor, true);
@@ -3225,8 +3234,17 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         log::error!("dock: no island could be opened");
         crate::shell::exits::log_exit(crate::shell::exits::Exit::NoIsland, "");
         drop(system);
-        cx.quit();
-        return;
+        #[cfg(target_os = "linux")]
+        {
+            cx.quit();
+            // The compositor refused every island (for example no wlr-layer-shell): do not stay in an empty loop.
+            std::process::exit(0);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            cx.quit();
+            return;
+        }
     }
     // (one line per start, for reading a slow sign-in from the log: see `dock::control::start_early`)
     log::info!(

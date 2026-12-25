@@ -61,7 +61,8 @@ pub(crate) struct IconEnv {
     data_home: Option<PathBuf>,
     data_dirs: Vec<PathBuf>,
     home_icons: Option<PathBuf>,
-    config_home: Option<PathBuf>,
+    /// Folders that can hold `gtk-3.0/settings.ini` or `kdeglobals` (the user's config folder, `/etc`, `$XDG_CONFIG_DIRS`).
+    config_dirs: Vec<PathBuf>,
 }
 
 impl IconEnv {
@@ -73,8 +74,19 @@ impl IconEnv {
             .map(|s| s.split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect())
             .unwrap_or_else(|| vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]);
         let home_icons = dirs::home_dir().map(|h| h.join(".icons"));
-        let config_home = dirs::config_dir();
-        Self { data_home, data_dirs, home_icons, config_home }
+        let mut config_dirs = Vec::new();
+        if let Some(c) = dirs::config_dir() {
+            config_dirs.push(c);
+        }
+        config_dirs.push(PathBuf::from("/etc"));
+        let xdg = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
+        for dir in xdg.split(':').filter(|d| !d.is_empty()) {
+            let path = PathBuf::from(dir);
+            if !config_dirs.contains(&path) {
+                config_dirs.push(path);
+            }
+        }
+        Self { data_home, data_dirs, home_icons, config_dirs }
     }
 
     fn icon_roots(&self) -> Vec<PathBuf> {
@@ -181,23 +193,24 @@ fn desktop_icon_name(id: &str, env: &IconEnv) -> Option<String> {
 }
 
 fn current_icon_theme(env: &IconEnv) -> Option<String> {
-    let config = env.config_home.as_ref()?;
-    for rel in ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"] {
-        if let Ok(text) = std::fs::read_to_string(config.join(rel))
-            && let Some(name) = ini_value(&text, None, "gtk-icon-theme-name")
-        {
-            let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
+    let clean = |name: String| {
+        let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_string();
+        (!name.is_empty()).then_some(name)
+    };
+    for dir in &env.config_dirs {
+        for rel in ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"] {
+            if let Ok(text) = std::fs::read_to_string(dir.join(rel))
+                && let Some(name) = ini_value(&text, None, "gtk-icon-theme-name").and_then(clean)
+            {
+                return Some(name);
             }
         }
     }
-    if let Ok(text) = std::fs::read_to_string(config.join("kdeglobals"))
-        && let Some(name) = ini_value(&text, Some("Icons"), "Theme")
-    {
-        let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-        if !name.is_empty() {
-            return Some(name.to_string());
+    for dir in &env.config_dirs {
+        if let Ok(text) = std::fs::read_to_string(dir.join("kdeglobals"))
+            && let Some(name) = ini_value(&text, Some("Icons"), "Theme").and_then(clean)
+        {
+            return Some(name);
         }
     }
     None
@@ -552,7 +565,7 @@ mod tests {
             data_home: Some(root.to_path_buf()),
             data_dirs: Vec::new(),
             home_icons: None,
-            config_home: None,
+            config_dirs: Vec::new(),
         }
     }
 
@@ -688,7 +701,7 @@ mod tests {
             data_home: Some(user),
             data_dirs: vec![system],
             home_icons: None,
-            config_home: None,
+            config_dirs: Vec::new(),
         };
         let loaded = load_levels_in(&[IconSource::Shell("user-trash".into())], &[32], &env).unwrap();
         assert_eq!(loaded.used, Used::Shell);
@@ -712,7 +725,7 @@ mod tests {
             data_home: Some(root.clone()),
             data_dirs: Vec::new(),
             home_icons: None,
-            config_home: Some(root.join("config")),
+            config_dirs: vec![root.join("config")],
         };
         let got = load_one_in(&[IconSource::Packaged("rf-index-test.desktop".into())], 32, &env).unwrap();
         assert_eq!((got.width, got.height), (32, 32));
