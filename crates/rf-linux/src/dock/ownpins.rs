@@ -195,12 +195,18 @@ fn find_in(list: &[OwnPin], app: &DockApp) -> Option<usize> {
         })
 }
 
+/// Whether `path` is a Linux desktop id (`firefox.desktop`): a pin's launcher names the installed entry, not a file path.
+fn is_desktop_id(path: &Path) -> bool {
+    path.components().count() == 1 && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("desktop"))
+}
+
 /// The indices of the pins of `list` whose program or shortcut still exists.
 fn alive_in(list: &[OwnPin], exists: impl Fn(&Path) -> bool) -> Vec<usize> {
     list.iter()
         .enumerate()
         .filter(|(_, p)| match &p.launch {
-            LaunchRec::Link { path } | LaunchRec::Exe { path, .. } => exists(path),
+            LaunchRec::Link { path } => exists(path),
+            LaunchRec::Exe { path, .. } => is_desktop_id(path) || exists(path),
             LaunchRec::Packaged { .. } => true,
         })
         .map(|(i, _)| i)
