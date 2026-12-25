@@ -7,6 +7,9 @@ use std::sync::Mutex;
 use super::layout::{DockEdge, Rect, placement_area_on_edge};
 use crate::shellhost::ShellMode;
 
+/// The island's pure placement helpers are also reachable through `system` for callers that look at the screen layer here.
+pub use super::island::{Struts, bottom_strut_height, layer_shell_anchor, layer_shell_margins};
+
 /// The primary monitor as the dock sees it, device px.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorInfo {
@@ -98,8 +101,8 @@ pub enum SystemEvent {
     DisplayWake,
 }
 
-/// What the dock asked to keep free at the monitor's edge (device px); Task 6 turns this into X11 struts or a Wayland exclusive
-/// zone. Until then the islands only float and no band is reported as held.
+/// What the dock asked to keep free at the monitor's edge (device px); the X11 struts follow on the next island placement,
+/// while Wayland keeps its surface floating in stage 1.
 #[derive(Clone, Copy, Debug)]
 struct Reservation {
     want: Option<i32>,
@@ -112,35 +115,41 @@ impl Default for Reservation {
     }
 }
 
+static RESERVATION: Mutex<Reservation> = Mutex::new(Reservation { want: None, edge: DockEdge::Bottom });
+
+/// The band the islands should ask the window system to keep free: its thickness in device px and its edge.
+pub(crate) fn reserved() -> (Option<i32>, DockEdge) {
+    let r = *RESERVATION.lock().unwrap_or_else(|p| p.into_inner());
+    (r.want, r.edge)
+}
+
 /// The stage 1 system layer: no toolbar band and no Windows hidden window. It keeps the dock's reservation request for the
 /// window layer and reports the primary monitor's work area.
-pub struct DockSystem {
-    shared: std::sync::Arc<Mutex<Reservation>>,
-}
+pub struct DockSystem;
 
 impl DockSystem {
     pub fn start(_on_event: impl Fn(SystemEvent) + Send + 'static) -> anyhow::Result<DockSystem> {
-        Ok(DockSystem { shared: std::sync::Arc::new(Mutex::new(Reservation::default())) })
+        Ok(DockSystem)
     }
 
-    /// Keeps `thickness_px` free above the bottom edge (recorded for the window layer; no band is held yet).
+    /// Keeps `thickness_px` free above the bottom edge (X11 struts; Wayland exclusive zones come with the compositor work).
     pub fn reserve(&self, thickness_px: i32) {
         self.reserve_on(Some(thickness_px), DockEdge::Bottom);
     }
 
     /// Keeps the selected edge free, or records that no band is wanted.
     pub fn reserve_on(&self, thickness_px: Option<i32>, edge: DockEdge) {
-        let mut shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+        let mut shared = RESERVATION.lock().unwrap_or_else(|p| p.into_inner());
         shared.want = thickness_px.map(|t| t.max(1));
         shared.edge = edge;
     }
 
     /// Gives the band back.
     pub fn release(&self) {
-        self.shared.lock().unwrap_or_else(|p| p.into_inner()).want = None;
+        RESERVATION.lock().unwrap_or_else(|p| p.into_inner()).want = None;
     }
 
-    /// The band the system granted: none until the X11/Wayland window layer registers one.
+    /// The band the system granted: none until the window system confirms one.
     pub fn band(&self) -> Option<Rect> {
         None
     }
@@ -148,7 +157,7 @@ impl DockSystem {
     /// The primary monitor's work area as the islands are placed in.
     pub fn placement_area(&self) -> Option<(MonitorInfo, Rect)> {
         let m = primary_monitor()?;
-        let edge = self.shared.lock().unwrap_or_else(|p| p.into_inner()).edge;
+        let edge = RESERVATION.lock().unwrap_or_else(|p| p.into_inner()).edge;
         Some((m, placement_area_on_edge(m.work, None, m.rect, edge)))
     }
 

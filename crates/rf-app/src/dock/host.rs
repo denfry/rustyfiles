@@ -1879,7 +1879,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
     let scale = d.info.scale();
     dock.geo = Some(geo);
     // (all three or none: a dock that got only some of its islands would stay that way)
-    if !make_islands(&mut dock, &geo, scale, &lines, "", false, cx) || dock.placed.len() < 3 {
+    if !make_islands(&mut dock, &geo, scale, &lines, "", false, host.prefs.position, cx) || dock.placed.len() < 3 {
         log::error!("dock: the islands could not be opened on {}", d.name);
         close_windows(&mut dock, cx);
         reopen_later(cx);
@@ -1986,17 +1986,18 @@ fn start_windows(setup: Vec<Setup>, dark: bool) {
 
 /// Opens the three windows of a dock. The home dock gets the weather source; a secondary one has no weather. False when no island could
 /// be opened.
-fn make_islands(dock: &mut Dock, geo: &Geo, scale: f32, lines: &rf_win::dock::clock::ClockLines, city: &str, locate: bool, cx: &mut App) -> bool {
+fn make_islands(dock: &mut Dock, geo: &Geo, scale: f32, lines: &rf_win::dock::clock::ClockLines, city: &str, locate: bool, edge: DockEdge, cx: &mut App) -> bool {
     let mon = dock.id;
     let content = dock.content;
+    let monitor_rect = dock.monitor.rect;
     let display = cx.primary_display().map(|d| d.id());
     let (left_glass, middle_glass, right_glass) = (Rc::new(RefCell::new(IslandGlass::new())), Rc::new(RefCell::new(IslandGlass::new())), Rc::new(RefCell::new(IslandGlass::new())));
     let (city, lg) = (city.to_string(), left_glass.clone());
-    let left = open_island(geo.placements.left.window, scale, display, mon, Kind::Left, true, move |_, cx| LeftIsland::new(lg, mon, &city, locate, content, cx), cx);
+    let left = open_island(geo.placements.left.window, scale, display, mon, Kind::Left, true, monitor_rect, edge, move |_, cx| LeftIsland::new(lg, mon, &city, locate, content, cx), cx);
     let mg = middle_glass.clone();
-    let middle = open_island(geo.placements.middle.window, scale, display, mon, Kind::Middle, false, move |_, cx| MiddleIsland::new(mg, mon, cx), cx);
+    let middle = open_island(geo.placements.middle.window, scale, display, mon, Kind::Middle, false, monitor_rect, edge, move |_, cx| MiddleIsland::new(mg, mon, cx), cx);
     let (rg, right_lines) = (right_glass.clone(), lines.clone());
-    let right = open_island(geo.placements.right.window, scale, display, mon, Kind::Right, true, move |_, cx| RightIsland::new(rg, mon, right_lines, content, cx), cx);
+    let right = open_island(geo.placements.right.window, scale, display, mon, Kind::Right, true, monitor_rect, edge, move |_, cx| RightIsland::new(rg, mon, right_lines, content, cx), cx);
     if let Some((handle, hwnd, entity)) = left {
         dock.placed.push(Placed { kind: Kind::Left, handle, hwnd, glass: left_glass });
         dock.left = Some(entity);
@@ -3050,11 +3051,31 @@ fn open_island<V: Render + 'static>(
     mon: MonId,
     kind: Kind,
     framed: bool,
+    _monitor_rect: Rect,
+    _edge: DockEdge,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, isize, Entity<V>)> {
     let (x, y, w, h) = plan::logical(rect, scale);
-    let opts = WindowOptions {
+    #[cfg(target_os = "linux")]
+    let window_kind = if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
+        let anchor = gpui::layer_shell::Anchor::from_bits_truncate(rf_win::dock::island::layer_shell_anchor(_edge));
+        let (top, right, bottom, left) = rf_win::dock::island::layer_shell_margins(rect, _monitor_rect, _edge);
+        WindowKind::LayerShell(gpui::layer_shell::LayerShellOptions {
+            namespace: "rustyfiles-dock".into(),
+            layer: gpui::layer_shell::Layer::Overlay,
+            anchor,
+            exclusive_zone: None,
+            exclusive_edge: None,
+            margin: Some((px(top as f32), px(right as f32), px(bottom as f32), px(left as f32))),
+            keyboard_interactivity: gpui::layer_shell::KeyboardInteractivity::None,
+        })
+    } else {
+        WindowKind::Normal
+    };
+    #[cfg(not(target_os = "linux"))]
+    let window_kind = WindowKind::PopUp;
+    let mut opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))),
         // Allow compact/scaled islands (e.g. 50% side islands) to shrink below Windows' default SM_CXMINTRACK / SM_CYMINTRACK.
         window_min_size: Some(size(px(1.0), px(1.0))),
@@ -3062,7 +3083,7 @@ fn open_island<V: Render + 'static>(
         titlebar: None,
         focus: false,
         show: true,
-        kind: WindowKind::PopUp,
+        kind: window_kind,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
@@ -3073,6 +3094,11 @@ fn open_island<V: Render + 'static>(
         inactive_frame_interval: None,
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    {
+        // X11 dock properties come from island::make_island; the GPUI window itself has no decorations.
+        opts.window_decorations = None;
+    }
     // the view the caller asked for; for a framed island it is the frame's child, not the window's root
     let inner: Rc<RefCell<Option<Entity<V>>>> = Rc::new(RefCell::new(None));
     let slot = inner.clone();
@@ -3083,6 +3109,11 @@ fn open_island<V: Render + 'static>(
     }) {
         Ok(h) => h,
         Err(e) => {
+            #[cfg(target_os = "linux")]
+            if e.chain().any(|c| c.to_string().contains("zwlr_layer_shell")) {
+                log::error!("dock: compositor has no wlr-layer-shell");
+                return None;
+            }
             log::error!("dock: cannot open an island: {e:#}");
             return None;
         }
@@ -3190,7 +3221,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         told_bands: Vec::new(),
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
-    if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {
+    if !make_islands(&mut home, &geo, scale, &lines, &city, locate, prefs.position, cx) {
         log::error!("dock: no island could be opened");
         crate::shell::exits::log_exit(crate::shell::exits::Exit::NoIsland, "");
         drop(system);
