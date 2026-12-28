@@ -1,25 +1,25 @@
 <p align="center">
   <b>English</b> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.zh-TW.md">繁體中文</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <a href="README.hi.md">हिंदी</a> ·
-  <a href="README.ml.md">മലയാളം</a> ·
-  <a href="README.gu.md">ગુજરાતી</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.fr.md">Français</a> ·
-  <a href="README.ar.md">العربية</a> ·
-  <a href="README.pt-BR.md">Português (Brasil)</a> ·
-  <a href="README.ru.md">Русский</a> ·
-  <a href="README.tr.md">Türkçe</a> ·
-  <a href="README.ko.md">한국어</a> ·
-  <a href="README.it.md">Italiano</a> ·
-  <a href="README.pl.md">Polski</a> ·
-  <a href="README.uk.md">Українська</a> ·
-  <a href="README.id.md">Bahasa Indonesia</a> ·
-  <a href="README.vi.md">Tiếng Việt</a> ·
-  <a href="README.nl.md">Nederlands</a>
+  <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/readme/README.zh-TW.md">繁體中文</a> ·
+  <a href="docs/readme/README.ja.md">日本語</a> ·
+  <a href="docs/readme/README.de.md">Deutsch</a> ·
+  <a href="docs/readme/README.hi.md">हिंदी</a> ·
+  <a href="docs/readme/README.ml.md">മലയാളം</a> ·
+  <a href="docs/readme/README.gu.md">ગુજરાતી</a> ·
+  <a href="docs/readme/README.es.md">Español</a> ·
+  <a href="docs/readme/README.fr.md">Français</a> ·
+  <a href="docs/readme/README.ar.md">العربية</a> ·
+  <a href="docs/readme/README.pt-BR.md">Português (Brasil)</a> ·
+  <a href="docs/readme/README.ru.md">Русский</a> ·
+  <a href="docs/readme/README.tr.md">Türkçe</a> ·
+  <a href="docs/readme/README.ko.md">한국어</a> ·
+  <a href="docs/readme/README.it.md">Italiano</a> ·
+  <a href="docs/readme/README.pl.md">Polski</a> ·
+  <a href="docs/readme/README.uk.md">Українська</a> ·
+  <a href="docs/readme/README.id.md">Bahasa Indonesia</a> ·
+  <a href="docs/readme/README.vi.md">Tiếng Việt</a> ·
+  <a href="docs/readme/README.nl.md">Nederlands</a>
 </p>
 
 <img alt="rustyfiles: a file manager for Windows and macOS that never freezes. Written in Rust. Drawn as a rustyfiles window on a folder of 100,000 files, opened in 105 ms" src="docs/readme/cover.png" width="100%">
@@ -57,11 +57,20 @@
   <br>
   <a href="https://rustyfiles.com"><img alt="Website" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
   <a href="https://discord.gg/rustyfiles"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://www.youtube.com/@rustyfilesapp"><img alt="Videos on YouTube" src="https://img.shields.io/badge/YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Sponsor on GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>Made by one person. If rustyfiles becomes your everyday file manager, please consider supporting it.</sub>
 </p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><a href="https://youtu.be/u8-pM4Z0uuM"><img alt="Watch on YouTube: rustyfiles: a file manager that never freezes" src="https://i.ytimg.com/vi/u8-pM4Z0uuM/hq720.jpg" width="100%"></a><br><sub>▶ rustyfiles: a file manager that never freezes</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/s_hrGTgY_U8"><img alt="Watch on YouTube: hyperglass: real glass refraction on Windows 11" src="https://i.ytimg.com/vi/s_hrGTgY_U8/hq720.jpg" width="100%"></a><br><sub>▶ hyperglass: real glass refraction on Windows 11</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/p0FouRZhftk"><img alt="Watch on YouTube: the dock, ferry, hypertask and more: the rustyfiles tools" src="https://i.ytimg.com/vi/p0FouRZhftk/hq720.jpg" width="100%"></a><br><sub>▶ the dock, ferry, hypertask and more: the rustyfiles tools</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > **Microsoft Defender and some other antivirus programs may flag the download as a trojan (for example "Trojan:Win32/Wacatac.B!ml").
@@ -194,7 +203,8 @@ The index stores each different name once: a drive with 4.8 million entries but 
 different names takes 61 MB. A folder watcher keeps it current while rustyfiles runs; between runs,
 NTFS's change journal (read without administrator rights) says which folders changed, so a start
 lists only those again: 0.2 s for C: here, where a walk takes 30 s. App data, caches,
-`node_modules` and `.git` are left out; a search started inside one walks the disk:
+`node_modules` and `.git` are left out (each can be let in, under Settings > Search); a search
+started inside one walks the disk:
 
 | `*.dll` under `C:\Windows` (342,492 items, 116,851 folders, cache warm) | Time |
 |---|--:|
@@ -273,7 +283,8 @@ All numbers: one machine (Ryzen 7 9800X3D, 32 GB, NVMe SSD, Windows 11), Novembe
 - **Search.** A name index of your drives, and quick search (<kbd>Alt</kbd>+<kbd>Space</kbd>) for
   apps, files, bookmarks and Windows' settings.
 - **Windows.** Optionally the default file manager, including <kbd>Win</kbd>+<kbd>E</kbd> and other
-  apps' Open and Save dialogs. Experimental: the Dock, Start and the desktop, even in place of Explorer.
+  apps' Open and Save dialogs. The Dock, Start and the desktop, even in place of Explorer (that
+  last way, the shell mode, is still experimental).
 - **49 languages**, following the system's.
 
 <details>
@@ -418,12 +429,12 @@ Add-ons from the community are listed beside them, each marked Community, with i
 is a store: a list whose rows open for details, with a Themes part that installs a colour theme and
 applies it.
 
-## On Windows: HyperGlass (GPU only), and the experimental Dock and desktop
+## On Windows: HyperGlass (GPU only), the Dock and the desktop
 
-Off by default and early: built and tried on one PC with two monitors. Expect rough edges, and please
-report what you find. In three of the four ways to run rustyfiles (Settings › General › How rustyfiles
+Off by default, each with its own switch. The Dock and the desktop are no longer experimental; the shell
+mode, below, still is. Please report what you find. In three of the four ways to run rustyfiles (Settings › General › How rustyfiles
 runs) Explorer keeps running underneath and nothing of Windows is removed or replaced on disk. The
-fourth, rustyfiles as the Windows shell, starts no Explorer at sign-in; a small guard gives Explorer
+fourth, rustyfiles as the Windows shell (experimental), starts no Explorer at sign-in; a small guard gives Explorer
 back if something goes wrong, and uninstalling puts everything back.
 
 <img alt="A desktop with the rustyfiles Dock at the bottom (three islands: Start and search, the pinned and running apps, the tray and the clock), the Dock's Start panel open on the left with pinned apps and recent files, HyperSearch in the middle with the apps found for adobe, and the control centre on the right with Wi-Fi, Bluetooth, Ethernet, the song playing, volume and brightness" src="docs/readme/shell.png" width="100%">
@@ -445,7 +456,7 @@ back if something goes wrong, and uninstalling puts everything back.
   for rounded corners.
 - **Dock style** (Settings › Dock): separate islands or one bar, and the apps can sit right beside
   Start and search.
-- **HyperIsland** (Settings › Dock › HyperIsland, off by default): the middle island grows upwards to
+- **HyperIsland** (Settings › Dock › HyperIsland, off by default): a capsule rises above the middle island to
   show what just changed: the volume, the brightness, the song that started (with a seek bar), a
   headset, the charger, the keyboard language, a USB drive that is safe to remove, and long copies,
   moves and downloads with their progress.
@@ -550,7 +561,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Build from source</b></summary>
 
-You need [Rust](https://rustup.rs) 1.95 or newer and the Visual Studio Build Tools with the
+You need [Rust](https://rustup.rs) 1.100 or newer and the Visual Studio Build Tools with the
 "Desktop development with C++" workload (one dependency, zstd, compiles C code).
 
 ```powershell
