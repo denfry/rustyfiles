@@ -1138,9 +1138,21 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         return Err(crate::i18n::tx("{name} is not in the zip", "{name} is not in the zip").replace("{name}", &exe));
     }
     #[cfg(target_os = "linux")]
-    if let Err(e) = make_executable(&package.join(&exe)) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("{exe}: {e}"));
+    {
+        // HyperDownload packages its window separately. Older releases have only the engine (#6357).
+        let window = crate::hyperdownload::WINDOW;
+        let helper = (info.id == crate::hyperdownload::ID && package.join(window).symlink_metadata().is_ok()).then_some(window);
+        for name in std::iter::once(exe.as_str()).chain(helper) {
+            let path = package.join(name);
+            if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(crate::i18n::tx("{name} is not in the zip", "{name} is not in the zip").replace("{name}", name));
+            }
+            if let Err(e) = make_executable(&path) {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(at(&path, e));
+            }
+        }
     }
     let target = dir.join(&info.version);
     let _ = std::fs::remove_dir_all(&target);
@@ -1987,6 +1999,21 @@ mod tests {
             let left: Vec<_> = std::fs::read_dir(root().unwrap().join("tool")).unwrap().flatten().map(|e| e.file_name()).collect();
             assert_eq!(left.len(), 2, "{what}: nothing of it stays: {left:?}");
         }
+        let window = crate::hyperdownload::WINDOW;
+        let mut hd = pack("1.0.0", &[("hyperdownload", 0o600, real), (window, 0o600, real)]);
+        hd.id = crate::hyperdownload::ID.into();
+        go(&hd).unwrap();
+        let own = crate::hyperdownload::window_exe().unwrap();
+        assert_eq!(mode(&own), 0o700);
+        let mut bad = pack("2.0.0", &[("hyperdownload", 0o600, real), (window, 0, "hyperdownload")]);
+        bad.id = hd.id.clone();
+        assert!(go(&bad).is_err());
+        assert_eq!(crate::hyperdownload::window_exe(), Some(own.clone()));
+        std::fs::remove_file(&own).unwrap();
+        std::os::unix::fs::symlink("hyperdownload", &own).unwrap();
+        assert!(crate::hyperdownload::window_exe().is_none());
+        remove(&hd.id).unwrap();
+
         // (one put in the program's place afterwards is not started either)
         std::fs::remove_file(&exe).unwrap();
         std::os::unix::fs::symlink("/bin/sh", &exe).unwrap();

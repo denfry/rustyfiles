@@ -155,6 +155,7 @@ pub struct Browser {
 
 /// The Chromium browsers installed here (the ones the host is registered for and Windows knows a program path of). Firefox is
 /// not among them: it takes the extension as a package of its own, another way (the add-on's README).
+#[cfg(not(target_os = "linux"))]
 pub fn browsers() -> Vec<Browser> {
     // (name, program, a folder its path must have, for a program name that is not the browser's own)
     // Yandex Browser, Vivaldi, Opera and Opera GX read the hosts from Chromium's and Chrome's keys (both in [`HOST_KEYS`]; their
@@ -179,25 +180,54 @@ pub fn browsers() -> Vec<Browser> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
+pub fn browsers() -> Vec<Browser> {
+    let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
+    linux_browsers_in(&std::env::split_paths(&path).collect::<Vec<_>>())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_browsers_in(folders: &[PathBuf]) -> Vec<Browser> {
+    use std::os::unix::fs::PermissionsExt;
+    const KNOWN: [(&str, &[&str]); 5] = [
+        ("Chrome", &["google-chrome-stable", "google-chrome"]),
+        ("Chromium", &["chromium", "chromium-browser"]),
+        ("Edge", &["microsoft-edge-stable", "microsoft-edge"]),
+        ("Brave", &["brave-browser", "brave"]),
+        ("Vivaldi", &["vivaldi-stable", "vivaldi"]),
+    ];
+    KNOWN.iter().filter_map(|&(name, programs)| {
+        let exe = programs.iter().find_map(|p| {
+            folders.iter().filter(|d| d.is_absolute()).map(|d| d.join(p))
+                .find(|f| f.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        })?;
+        Some(Browser { name, exe })
+    }).collect()
+}
+
 /// The first of `places` that is there and is the browser meant (see `folder` in [`browsers`]). Pure.
 ///
 /// WHY not simply the first entry: a browser installed for the user and later for the whole PC leaves the user's old "App Paths"
 /// entry behind, and it hid the one that works (Discord, 2026-12-26: Brave in Program Files was "not found").
+#[cfg(any(test, not(target_os = "linux")))]
 fn first_program(places: impl IntoIterator<Item = PathBuf>, folder: Option<&str>, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     places.into_iter().find(|p| in_folder(p, folder) && is_file(p))
 }
 
 /// The folders programs are installed into: the PC's two and the user's own.
+#[cfg(not(target_os = "linux"))]
 fn install_roots() -> Vec<PathBuf> {
     ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect()
 }
 
 /// Opera GX is `opera.exe` too, and Windows keeps one entry for the name: the one installed last. Its folder tells which. Pure.
+#[cfg(any(test, not(target_os = "linux")))]
 fn opera_name(name: &'static str, exe: &Path) -> &'static str {
     if name == "Opera" && (in_folder(exe, Some("opera gx")) || in_folder(exe, Some("operagx"))) { "Opera GX" } else { name }
 }
 
 /// Whether a program's path has a folder named like `folder` (any case), or `folder` is none. Pure.
+#[cfg(any(test, not(target_os = "linux")))]
 fn in_folder(path: &Path, folder: Option<&str>) -> bool {
     folder.is_none_or(|f| path.components().any(|c| c.as_os_str().to_string_lossy().to_lowercase().starts_with(f)))
 }
@@ -213,14 +243,24 @@ fn app_paths(exe: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn app_paths(_exe: &str) -> Vec<PathBuf> {
     Vec::new()
 }
 
+pub(crate) const WINDOW: &str = if cfg!(target_os = "linux") { "hyperdownload-window" } else { "hyperdownload-window.exe" };
+
 /// hyperdownload's own window program, beside its engine, when the installed version has one (0.3 and later).
 pub fn window_exe() -> Option<PathBuf> {
-    crate::addons::program(ID).map(|e| e.with_file_name("hyperdownload-window.exe")).filter(|p| p.is_file())
+    let exe = crate::addons::program(ID)?.with_file_name(WINDOW);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = exe.symlink_metadata().ok()?;
+        return (meta.is_file() && meta.permissions().mode() & 0o100 != 0).then_some(exe);
+    }
+    #[cfg(not(target_os = "linux"))]
+    exe.is_file().then_some(exe)
 }
 
 /// Starts hyperdownload's window with `args` (none: its list; `--settings`; `--watch <gid> <file from 1>`), with rustyfiles'
@@ -417,7 +457,12 @@ pub fn connect() -> Result<Rpc, Unavailable> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     // (the variables of a test copy are not handed on: the add-on has its own folders by its arguments)
     cmd.env_remove("RUSTYFILES_CONFIG_DIR");
-    cmd.spawn().map_err(|e| Unavailable::NoAnswer(format!("{}: {e}", exe.display())))?;
+    let _child = cmd.spawn().map_err(|e| Unavailable::NoAnswer(format!("{}: {e}", exe.display())))?;
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(move || {
+        let mut child = _child;
+        let _ = child.wait();
+    });
     let until = Instant::now() + Duration::from_secs(15);
     let mut refused = None;
     while Instant::now() < until {
@@ -857,6 +902,24 @@ mod tests {
     use super::*;
 
     /// A download taken from the browser keeps its address, not its GID; a link or a torrent file keeps what it was started with.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_extension_lists_each_runnable_browser_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("rf-hd-browsers-{}", std::process::id()));
+        let (a, b) = (tmp.join("a"), tmp.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("chromium"), b"").unwrap();
+        for path in [b.join("chromium-browser"), a.join("brave-browser"), b.join("brave")] {
+            std::fs::write(&path, b"").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let found: Vec<_> = super::linux_browsers_in(&[a.clone(), b.clone()]).into_iter().map(|x| (x.name, x.exe)).collect();
+        assert_eq!(found, [("Chromium", b.join("chromium-browser")), ("Brave", a.join("brave-browser"))]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn a_browsers_old_entry_does_not_hide_the_one_that_is_there() {
         let (old, new) = (PathBuf::from("/user/BraveSoftware/brave.exe"), PathBuf::from("/pc/BraveSoftware/brave.exe"));
