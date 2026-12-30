@@ -1203,6 +1203,8 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         let _ = std::fs::remove_dir_all(&staging);
         return Err(format!("{exe}: {e}"));
     }
+    #[cfg(target_os = "linux")]
+    let previous = if info.id == "hypersnip" { installed(&info.id) } else { None };
     let target = dir.join(&info.version);
     let _ = std::fs::remove_dir_all(&target);
     std::fs::rename(&package, &target).map_err(|e| at(&target, e))?;
@@ -1215,6 +1217,11 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
     std::fs::write(&record, serde_json::to_vec_pretty(&now).unwrap_or_default()).map_err(|e| at(&record, e))?;
     if !keeps_own_folder() {
         point_current(&dir, &now.version);
+    }
+    // An unlinked HyperSnip can still hold the shortcut. Stop just the previous installation, after a successful switch (issue 6357).
+    #[cfg(target_os = "linux")]
+    if let Some(old) = previous {
+        rf_win::folder_procs::end_in(&dir.join(old.version), std::time::Duration::from_secs(3));
     }
     // the older versions (one still running keeps its files until it ends: what cannot be removed now is left)
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -1271,10 +1278,24 @@ pub static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 // ---------------------------------------------------------------- hypersnip's own settings
 
-/// hypersnip's settings file: `HYPERSNIP_CONFIG_DIR` (its test copies) or `%APPDATA%\hypersnip`, as hypersnip itself reads it.
+#[cfg(target_os = "linux")]
+fn hypersnip_folder(profile: Option<PathBuf>, xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    profile.filter(|d| !d.as_os_str().is_empty())
+        .or_else(|| xdg.filter(|p| p.is_absolute()))
+        .or_else(|| home.map(|h| h.join(".config")))
+        .map(|p| p.join("hypersnip"))
+}
+
 fn hypersnip_settings_file() -> Option<PathBuf> {
     let dir = match std::env::var_os("HYPERSNIP_CONFIG_DIR").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
+        #[cfg(target_os = "linux")]
+        None => hypersnip_folder(
+            std::env::var_os("RUSTYFILES_CONFIG_DIR").map(PathBuf::from),
+            std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+            std::env::home_dir(),
+        )?,
+        #[cfg(not(target_os = "linux"))]
         None => PathBuf::from(std::env::var_os("APPDATA")?).join("hypersnip"),
     };
     Some(dir.join("settings.toml"))
@@ -1315,6 +1336,15 @@ pub fn set_hypersnip_tools(on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod hypersnip_tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hypersnip_in_a_test_copy_has_its_own_settings() {
+        let folder = |profile: &str, xdg: &str| hypersnip_folder(Some(profile.into()), Some(xdg.into()), Some("/home/me".into())).unwrap();
+        assert_eq!(folder("/test", "/xdg"), Path::new("/test/hypersnip"));
+        assert_eq!(folder("", "/xdg"), Path::new("/xdg/hypersnip"));
+        assert_eq!(folder("", "relative"), Path::new("/home/me/.config/hypersnip"));
+    }
 
     #[test]
     fn hypersnip_s_tools_are_its_instant_setting_turned_around() {
