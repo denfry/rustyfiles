@@ -408,7 +408,6 @@ pub fn ensure_search(window: &mut Window, cx: &mut App) {
 
 impl Global for State {}
 
-#[cfg(windows)]
 pub(crate) fn show_cloud_settings(installed: bool, window: &mut Window, cx: &mut App) {
     crate::settings_view::open_addons(window, cx);
     // (installed, its settings are on its own page now, design 1.10; not installed, the store with its row)
@@ -615,6 +614,7 @@ fn details_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("hyperdrive, rclone kullanır. Bulut klasörlerini sekmelerde açabilir, aktarımları Durum Merkezi'nde izleyebilirsiniz. hyperdrive'ı kaldırsanız da hesaplarınız rclone yapılandırmasında kalır.")),
         "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
+        "hypertask" if cfg!(target_os = "linux") => Some(t!("Çalışan işlemleri, hizmetleri ve ağ bağlantılarını listeler. İşlemci, bellek, disk ve ağ kullanımını gösterir.")),
         "hypertask" => Some(t!("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.")),
         "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
         _ => None,
@@ -634,6 +634,7 @@ fn usage_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("Kurulumdan sonra aşağıdaki “hyperdrive hesaplarını göster” seçeneğini açın. Bir hesap ekleyip kenar çubuğundan seçin.")),
         "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
+        "hypertask" if cfg!(target_os = "linux") => Some(t!("Aç düğmesiyle başlatın. GNOME kullanıyorsanız HyperTask penceresindeki klavye simgesinden bir kısayol atayabilirsiniz.")),
         "hypertask" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.")),
         "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
         _ => None,
@@ -749,9 +750,6 @@ fn decode_shot(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32)> {
 /// downloads and takes them up again when it starts), the new version goes in beside the old one, and it is started again when it was
 /// running. Before this an update left the old version running until the next start of the PC or of the add-on. Blocking.
 pub(crate) fn install_blocking(info: &AddonInfo, update_only: bool, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<(), String> {
-    #[cfg(not(windows))]
-    let _ = update_only;
-    #[cfg(windows)]
     if info.id == crate::hyperdrive::ID {
         return crate::hyperdrive::change_files(|| {
             // A queued update can outlive removal. Check again under the same lock as Remove.
@@ -975,7 +973,6 @@ fn remove(id: String, cx: &mut App) {
     let task = cx.background_spawn({
         let id = id.clone();
         async move {
-            #[cfg(windows)]
             if id == crate::hyperdrive::ID {
                 return crate::hyperdrive::change_files(|| addons::remove(&id), true);
             }
@@ -1009,7 +1006,6 @@ fn remove(id: String, cx: &mut App) {
     cx.spawn(async move |cx| {
         let got = task.await;
         let _ = cx.update(|cx| {
-            #[cfg(windows)]
             if got.is_ok() && id == crate::hyperdrive::ID {
                 // A pending status bar update must not reinstall a removed helper.
                 if let Ok(mut waiting) = WAITING.lock() {
@@ -1039,7 +1035,7 @@ fn remove(id: String, cx: &mut App) {
 
 /// Starts an add-on's program with rustyfiles' theme and language (it takes them for its first frame: HyperTask's README) and
 /// `extra`, off the interface thread.
-fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
+pub(crate) fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
     start_program_with(exe, extra.map(str::to_string).into_iter().collect(), cx)
 }
 
@@ -1063,8 +1059,16 @@ pub(crate) fn start_program_with(exe: std::path::PathBuf, extra: Vec<impl Into<s
         if let Some(look) = look {
             cmd.env("RUSTYFILES_LOOK", look);
         }
-        if let Err(e) = cmd.spawn() {
-            log::warn!("add-on: could not start {}: {e}", exe.display());
+        match cmd.spawn() {
+            // (Linux keeps an ended program in the process list until its parent has asked for its result: this thread, which is
+            // of no other use, waits for it, issue 6357)
+            #[cfg(target_os = "linux")]
+            Ok(mut child) => {
+                let _ = child.wait();
+            }
+            #[cfg(not(target_os = "linux"))]
+            Ok(_) => {}
+            Err(e) => log::warn!("add-on: could not start {}: {e}", exe.display()),
         }
     });
 }
@@ -1358,7 +1362,7 @@ fn open_addon_page(id: &str, cx: &mut App) {
 
 /// Whether an add-on has settings of its own in rustyfiles (its card gets a "Settings" button).
 fn has_settings(id: &str) -> bool {
-    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM || id == "hypersnip" || (cfg!(windows) && id == "hyperdrive")
+    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM || id == "hypersnip" || id == "hyperdrive"
 }
 
 /// hypersnip's drawing tools as its card shows them: read from its file the first time (true, its default, until then).
@@ -1451,7 +1455,6 @@ fn check_one(id: String, cx: &mut App) {
 fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     match id {
-        #[cfg(windows)]
         crate::hyperdrive::ID => {
             let on = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
             let error = (on && crate::hyperdrive::failed()).then(|| t!("hyperdrive yanıt vermedi. Yeniden denemek için kapatıp açın."));
@@ -1553,7 +1556,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
             // the same setting beside the Dock page's; on Windows only, where the Dock and its table are)
             #[cfg(windows)]
             out.extend(crate::dock_page::rows_of(p, cx.global::<crate::settings::Settings>(), crate::dock_page::Section::HyperTask));
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 let on = cx.global::<crate::settings::Settings>().dock_hypertask;
                 out.push(card(
@@ -1570,6 +1573,9 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
                 p,
                 L::Keyboard,
                 t!("Ctrl+Shift+Esc HyperTask'i açsın"),
+                #[cfg(target_os = "linux")]
+                Some(t!("Rustyfiles penceresinde Ctrl+Shift+Esc tuşlarına bastığınızda kuruluysa HyperTask açılır.")),
+                #[cfg(not(target_os = "linux"))]
                 Some(t!("Ctrl+Shift+Esc tuşlarına basınca Windows'un Görev Yöneticisi yerine HyperTask açılır. Yönetici izni ya da kayıt defteri değişikliği gerekmez; rustyfiles çalışırken geçerlidir. HyperTask kurulu değilse ya da açılamazsa Windows'un Görev Yöneticisi açılır.")),
                 crate::settings_view::switch("addon-hypertask-key", p, key_on, move |_, cx| crate::settings::update(cx, |s| s.hypertask_key = !key_on)),
             ));
@@ -1724,6 +1730,16 @@ pub(crate) fn progress_bar(p: &Palette, fraction: Option<f32>) -> AnyElement {
         Some(f) => track.child(div().h_full().rounded_full().bg(p.accent).w(relative(f.clamp(0.02, 1.0)))).into_any_element(),
         // (size not known: a part of the bar stands for the work going on)
         None => track.child(div().h_full().rounded_full().bg(p.accent).w(relative(0.3))).into_any_element(),
+    }
+}
+
+/// Why an add-on cannot be installed here. On Linux most of the list has files for other systems only, and "this processor" would
+/// send the user looking for the wrong thing (issue 6357).
+fn no_build_text(info: &AddonInfo, linux: bool) -> &'static str {
+    if linux && !info.systems().contains(&addons::System::Linux) {
+        t!("Bu eklentinin henüz bir Linux sürümü yok.")
+    } else {
+        t!("Bu işlemci için henüz bir sürümü yok.")
     }
 }
 
@@ -1986,7 +2002,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             let i = info.clone();
             h_flex().child(action(SharedString::from(format!("addon-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), false, cx))).into_any_element()
         }
-        (None, None) => div().text_xs().text_color(p.text_secondary).child(t!("Bu işlemci için henüz bir sürümü yok.")).into_any_element(),
+        (None, None) => div().text_xs().text_color(p.text_secondary).child(no_build_text(info, cfg!(target_os = "linux"))).into_any_element(),
     };
 
 
@@ -2586,7 +2602,7 @@ mod tests {
     }
 
     #[test]
-    fn hyperdrive_has_a_pinned_windows_package_for_each_processor() {
+    fn hyperdrive_has_a_pinned_package_for_each_processor() {
         let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
         let info = list.addons.iter().find(|i| i.id == "hyperdrive").unwrap();
         assert_eq!(info.name, "hyperdrive");
@@ -2595,14 +2611,18 @@ mod tests {
         assert_eq!(info.maker(), crate::addons::Maker::Rustyfiles);
         assert!(info.file().is_some());
         // (rclone.org's own zip: 1.3.4-beta.2 reads this list too and knows only that layout, see addons::package_layout)
-        for (arch, cpu) in [("x64", "amd64"), ("arm64", "arm64")] {
+        for (arch, system, cpu) in [
+            ("x64", "windows", "amd64"), ("arm64", "windows", "arm64"),
+            ("linux-x64", "linux", "amd64"), ("linux-arm64", "linux", "arm64"),
+        ] {
             let file = &info.files[arch];
             let v = &info.version;
-            assert_eq!(file.url, format!("https://downloads.rclone.org/v{v}/rclone-v{v}-windows-{cpu}.zip"));
+            assert_eq!(file.url, format!("https://downloads.rclone.org/v{v}/rclone-v{v}-{system}-{cpu}.zip"));
             assert!(file.size > 0);
             assert!(file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }
         assert_ne!(info.files["x64"].sha256, info.files["arm64"].sha256);
+        assert_ne!(info.files["linux-x64"].sha256, info.files["linux-arm64"].sha256);
         let mut have = crate::addons::Installed { version: "0.0.1".into(), exe: "rclone.exe".into(), name: None };
         assert!(super::newer_than_installed(info, Some(&have)));
         have.version = info.version.clone();
@@ -2617,7 +2637,7 @@ mod tests {
             assert!(a.icon.as_deref().is_some_and(|u| u.starts_with("https://")), "{} has no logo", a.id);
         }
         assert!(has_settings("hyperdownload") && has_settings("hypertask") && has_settings("inalterm") && !has_settings("battray"));
-        assert_eq!(has_settings("hyperdrive"), cfg!(windows));
+        assert!(has_settings("hyperdrive"));
         // inalterm becomes the terminal when it is installed, unless a terminal was chosen by hand; no other add-on touches it
         assert_eq!(super::terminal_after_install("inalterm", ""), Some("inalterm".to_string()));
         assert_eq!(super::terminal_after_install("inalterm", "  "), Some("inalterm".to_string()));
@@ -2711,6 +2731,19 @@ mod tests {
         assert!(ids("no such add-on anywhere").is_empty());
     }
 
+    /// Issue 6357: on Linux an add-on made for Windows says it has no Linux build; one that only misses this processor still says that.
+    #[test]
+    fn an_add_on_without_a_linux_build_says_so_on_linux() {
+        let info = |files: serde_json::Value| -> crate::addons::AddonInfo {
+            serde_json::from_value(json!({"id": "a", "name": "A", "version": "1", "license": "MIT", "source": "", "files": files})).unwrap()
+        };
+        let f = json!({"url": "u", "sha256": "s"});
+        let (windows, linux) = (info(json!({"x64": f})), info(json!({"linux-arm64": f})));
+        let processor = super::no_build_text(&linux, true);
+        assert_ne!(super::no_build_text(&windows, true), processor);
+        assert_eq!(super::no_build_text(&windows, false), processor);
+    }
+
     /// The list's pictures come from the disk while the kept copy is young enough; only a missing or an old one asks the web.
     #[test]
     fn a_kept_picture_is_used_until_it_is_old() {
@@ -2746,7 +2779,7 @@ mod tests {
             assert_eq!(arg_of(sub), id, "its address is addons/{id}");
         }
         for id in ["hyperdownload", "hypertask", "inalterm", "hypersnip", "hyperdrive", "battray", "rustyeq"] {
-            assert_eq!(has_settings(id), super::PAGES.iter().any(|x| x.0 == id) && (id != "hyperdrive" || cfg!(windows)), "{id}");
+            assert_eq!(has_settings(id), super::PAGES.iter().any(|x| x.0 == id), "{id}");
         }
         // (nothing is installed in a test: no add-on page is listed, and the store is)
         for (_, sub) in super::PAGES {

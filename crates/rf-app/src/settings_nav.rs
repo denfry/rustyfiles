@@ -219,6 +219,9 @@ pub static SUBS: [SubInfo; 60] = [
     // one page per installed add-on that has settings (design 1.10, M23; FAQ #21, "where are setting": they were inside the add-on's
     // row of the store, under all the other cards); not installed, no page (`on_this_system`)
     s(Sub::AddonHyperDownload, Cat::Addons, L::CloudDownload, "hyperdownload", "İndirme klasörü, kendi penceresi, tarayıcı eklentisi", true),
+    #[cfg(target_os = "linux")]
+    s(Sub::AddonHyperTask, Cat::Addons, L::Activity, "HyperTask", "Ctrl+Shift+Esc HyperTask'i açsın", true),
+    #[cfg(not(target_os = "linux"))]
     s(Sub::AddonHyperTask, Cat::Addons, L::Activity, "HyperTask", "Görev Yöneticisi yerine HyperTask, Ctrl+Shift+Esc", true),
     s(Sub::AddonInalterm, Cat::Addons, L::SquareTerminal, "inalterm", "rustyfiles'ın terminali olarak inalterm", true),
     s(Sub::AddonHypersnip, Cat::Addons, L::Scissors, "hypersnip", "Ekran alıntıları, çizim araçları, kendi ayarları", true),

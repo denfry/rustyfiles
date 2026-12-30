@@ -1333,7 +1333,6 @@ fn transfer_now(
 ) {
     // Check both sides before any archive probe, shell dispatch or local undo record.
     if rf_core::hyperdrive::is_cloud(&dest) || sources.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) {
-        #[cfg(windows)]
         cloud_transfer(cx, kind, sources, dest, after, paste_window);
         return;
     }
@@ -1519,7 +1518,6 @@ fn transfer_now(
     set_route(cx, id, route);
 }
 
-#[cfg(windows)]
 fn cloud_transfer(
     cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf,
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>, paste_window: Option<AnyWindowHandle>,
@@ -1569,13 +1567,11 @@ fn cloud_transfer(
     set_route(cx, id, route);
 }
 
-#[cfg(windows)]
 pub(crate) fn cloud_cancel(cx: &App, id: u64) -> Option<Arc<AtomicBool>> {
     let ops = cx.try_global::<OpsGlobal>()?.0.read(cx);
     Some(ops.ops.iter().find(|op| op.id == id)?.cancel.clone())
 }
 
-#[cfg(windows)]
 pub(crate) fn mark_cloud(cx: &mut App, id: u64) {
     // RC has stop, but no way to pause an individual job.
     if let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) {

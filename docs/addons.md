@@ -98,6 +98,19 @@ rustyfiles extracts the program into `<root>\<id>\<version>\`. It records the ve
 
 Keep settings and user files outside the version and installation directories. An installed copy can maintain a Start menu shortcut under the entry's `name`. The user can switch this off. Portable and test copies skip that synchronisation. Avoid a second shortcut of your own.
 
+### The Linux package
+
+- One zip per processor again, under names of its own in the list: `linux-x64` and `linux-arm64`. On Linux rustyfiles takes only
+  these. An add-on that has only `x64` and `arm64` (the Windows files) or `macos-...` cannot be installed there, and its row says
+  that it has no Linux build.
+- The program is at the top of the zip and named `<id>`, without `.exe`. It has to be a file of its own: a link in its place is
+  refused. rustyfiles makes it executable for the user after unpacking, so a zip that keeps no permissions works too. Anything else
+  the add-on starts itself needs its executable permission in the zip.
+- The add-ons folder is `$XDG_DATA_HOME/rustyfiles-addons`, which is `~/.local/share/rustyfiles-addons` when `XDG_DATA_HOME` is not
+  set, and the `addons` folder of the data folder for a copy started with `RUSTYFILES_CONFIG_DIR`. `look.json` is at its top, and
+  `installed.json` and the version folders are as above.
+- Keep your settings and data in `$XDG_CONFIG_HOME/<your add-on>` and `$XDG_DATA_HOME/<your add-on>`, outside that folder.
+
 ## Start and run
 
 **Open** supplies `--theme` with `system`, `light`, `dark` or `black`, and `--lang` with the language preference, which can be `system`. `RUSTYFILES_LOOK` points to the appearance file when available. Some integrated cards pass extra arguments, such as `--snip` or `--settings` for hypersnip. Ignore unknown arguments and support a direct shortcut launch with none.
@@ -114,7 +127,7 @@ For an update, publish a new tag and raise the entry's version. Replace each cha
 
 With an installed add-on, rustyfiles checks after about 30 seconds and then every six hours. **Update add-ons automatically** starts off. The [installer](../crates/rf-app/src/addons.rs) verifies the hash, stages the archive and checks the program before switching `installed.json`. It tries to remove earlier versions. Locked files can remain. Update is not an uninstall callback.
 
-If you change anything outside your installation and settings, provide one argument such as `"--uninstall"`. **Remove** starts the installed program with that argument alone when available. It waits up to 120 seconds, then proceeds with stopping remaining programs in that directory and removing the installation. Do not depend on a nonzero exit code cancelling removal.
+If you change anything outside your installation and settings, provide one argument such as `"--uninstall"`. **Remove** starts the installed program with that argument alone when available. It waits up to 120 seconds, then proceeds with stopping remaining programs in that directory and removing the installation. On Linux it asks them to close, then ends them after three seconds. This works for executables. A script runs through its interpreter. Do not depend on a nonzero exit code cancelling removal.
 
 1. Recognise the argument before opening a window or activating another instance. Tell a running copy to save and stop.
 2. Remove your own sign-in entries, scheduled tasks, hooks and integrations. Restore cursor changes or files you hid. Keep the previous state so you can undo only your own changes.

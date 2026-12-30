@@ -365,7 +365,6 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let old = cx.global::<Settings>().clone();
     cx.update_global::<Settings, _>(|s, _| f(s));
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(windows)]
     if old.hyperdrive_enabled && !cx.global::<Settings>().hyperdrive_enabled
         && crate::hyperdrive::mount::defer(crate::hyperdrive::mount::End::Disable, cx) {
         cx.update_global::<Settings, _>(|s, _| s.hyperdrive_enabled = true);
@@ -384,7 +383,6 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     if s.state_api != old.state_api {
         crate::state_api::apply(s.state_api, cx);
     }
-    #[cfg(windows)]
     if s.hyperdrive_enabled != old.hyperdrive_enabled && !crate::background::side_process() && !crate::background::one_shot() {
         crate::hyperdrive::apply(s.hyperdrive_enabled, cx);
     }

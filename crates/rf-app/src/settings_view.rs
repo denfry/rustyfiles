@@ -959,7 +959,6 @@ pub fn open_page(page: Page, cx: &mut App) {
     open_place(nav::from_old(page), cx);
 }
 
-#[cfg(windows)]
 pub(crate) fn open_addons(window: &mut Window, cx: &mut App) {
     open_page(Page::Addons, cx);
     if let Some(search) = ui(cx).search.clone() {

@@ -1083,9 +1083,7 @@ pub enum FolderEvent {
     OpenInNewWindow(Location),
     /// Space toggles the user's chosen previewer for the focused item.
     QuickLook,
-    #[cfg(windows)]
     CloudDirectLook,
-    #[cfg(windows)]
     CloudFollow,
     /// Esc closes the DirectLook window even when Space belongs to QuickLook (issue 1929).
     CloseDirectLook,
@@ -2495,11 +2493,8 @@ pub struct FolderView {
     pub load_ms: Option<u128>,
     cancel: Arc<AtomicBool>,
     generation: u64,
-    #[cfg(windows)]
     cloud_generation: Option<u64>,
-    #[cfg(windows)]
     cloud_unknown_sizes: HashSet<String>,
-    #[cfg(windows)]
     cloud_recovery: Option<crate::hyperdrive::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
@@ -2978,10 +2973,8 @@ impl FolderView {
             (folder_order(s, false), s.folders_follow_sort)
         };
         let mut mixed_seen = cx.global::<crate::settings::Settings>().folders_first_by_name_only;
-        #[cfg(windows)]
         let mut cloud_enabled = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
-            #[cfg(windows)]
             {
                 let on = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
                 if std::mem::replace(&mut cloud_enabled, on) != on && this.location().cloud_address().is_some() {
@@ -3151,11 +3144,8 @@ impl FolderView {
             load_ms: None,
             cancel: Arc::new(AtomicBool::new(false)),
             generation: 0,
-            #[cfg(windows)]
             cloud_generation: None,
-            #[cfg(windows)]
             cloud_unknown_sizes: HashSet::new(),
-            #[cfg(windows)]
             cloud_recovery: None,
             watch_gen: 0,
             watch_trouble: None,
@@ -5112,7 +5102,6 @@ impl FolderView {
     }
 
     fn load_inner(&mut self, soft: bool, cx: &mut Context<Self>) {
-        #[cfg(windows)]
         {
             // Disabling the add-on can clear the rows while an inline editor is open.
             if self.cloud_generation.is_some() {
@@ -5401,7 +5390,6 @@ impl FolderView {
             cx.notify();
             return;
         }
-        #[cfg(windows)]
         if let Location::Path(address) | Location::Search { root: address, .. } = self.location()
             && rf_core::hyperdrive::is_cloud(address)
         {
@@ -10291,7 +10279,6 @@ impl FolderView {
         self.acted_on().into_iter().filter_map(|i| self.path_of(i)).collect()
     }
 
-    #[cfg(windows)]
     pub(crate) fn cloud_target(&self) -> Option<(u64, rf_core::hyperdrive::CloudPath)> {
         let generation = self.cloud_generation?;
         if self.loading || self.error.is_some() || crate::hyperdrive::transfer::generation() != Some(generation) {
@@ -10300,7 +10287,6 @@ impl FolderView {
         Some((generation, rf_core::hyperdrive::CloudPath::parse(self.location().cloud_address()?)?))
     }
 
-    #[cfg(windows)]
     pub(crate) fn cloud_selection(&self) -> Vec<(String, bool)> {
         self.acted_on().into_iter().map(|i| {
             let e = self.entry(i);
@@ -10859,7 +10845,6 @@ impl FolderView {
         self.images.update(cx, |c, cx| c.icon(&d, e, cx))
     }
 
-    #[cfg(windows)]
     pub(crate) fn cloud_file(&self) -> Option<(u64, u64, rf_core::hyperdrive::CloudPath, Option<u64>, Entry)> {
         if self.picking { return None; }
         let (service, folder) = self.cloud_target()?;
@@ -10878,7 +10863,6 @@ impl FolderView {
     }
 
     pub(crate) fn can_preview(&self) -> bool {
-        #[cfg(windows)]
         if self.location().cloud_address().is_some() { return self.cloud_file().is_some(); }
         if matches!(self.location(), Location::Home) { return self.preview_target().is_some(); }
         can_preview_entries(
@@ -11611,7 +11595,6 @@ impl FolderView {
         if matches!(self.location(), Location::Home | Location::Shell { .. }) || self.parent_row_focused(cx) {
             return false;
         }
-        #[cfg(windows)]
         if self.cloud_file().is_some() {
             cx.emit(FolderEvent::CloudDirectLook);
             return true;
@@ -11659,7 +11642,6 @@ impl FolderView {
 
     fn open_entry(&mut self, ei: u32, cx: &mut Context<Self>) {
         if self.location().cloud_address().is_some() {
-            #[cfg(windows)]
             if !self.picking && let Some(e) = self.entries.get(ei as usize).filter(|e| !e.is_dir()) {
                 if self.cursor_entry() == Some(ei) && crate::workspace::opens_in_look(Path::new(&*e.name), cx) {
                     cx.emit(FolderEvent::CloudDirectLook);
@@ -11879,7 +11861,6 @@ impl FolderView {
                 cx.emit(FolderEvent::Picked(files));
             }
         } else {
-            #[cfg(windows)]
             if self.location().cloud_address().is_some() {
                 self.open_cloud_files(&sel, cx);
                 for i in sel {
@@ -13326,22 +13307,16 @@ impl FolderView {
         }
         let body: AnyElement = if let Some(err) = &self.error {
             if self.location().cloud_address().is_some() {
-                #[cfg(windows)]
                 let label = match self.cloud_recovery {
                     Some(crate::hyperdrive::Recovery::Setting) => t!("hyperdrive hesabı ayarını aç"),
                     Some(crate::hyperdrive::Recovery::Addons) => t!("Eklenti listesini aç"),
                     _ => t!("Yeniden dene"),
                 };
-                #[cfg(not(windows))]
-                let label = t!("Yeniden dene");
                 v_flex().size_full().items_center().justify_center().gap_2()
                     .child(Icon::new(L::Cloud).size(px(40.)).text_color(p.text_tertiary))
                     .child(div().text_color(p.text_secondary).child(err.clone()))
                     .child(div().id("retry-cloud").role(Role::Button).cursor_pointer().text_color(p.accent)
                         .child(label).on_click(cx.listener(|this, _, window, cx| {
-                            #[cfg(not(windows))]
-                            let _ = window;
-                            #[cfg(windows)]
                             if let Some(action @ (crate::hyperdrive::Recovery::Setting | crate::hyperdrive::Recovery::Addons)) = this.cloud_recovery {
                                 crate::addons_page::show_cloud_settings(action == crate::hyperdrive::Recovery::Setting, window, cx);
                                 cx.emit(FolderEvent::OpenInFrontTab(Location::Settings));
@@ -17191,7 +17166,6 @@ impl Render for FolderView {
         }
         self.viewport = now;
         // A hidden tab may have missed both disabling and enabling the add-on.
-        #[cfg(windows)]
         if self.cloud_generation.is_some_and(|g| !crate::hyperdrive::is_current(g)) {
             self.load_inner(false, cx);
         }

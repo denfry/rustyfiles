@@ -1195,14 +1195,19 @@ pub mod clipboard {
         FILES.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub fn clear(_owner: isize) -> anyhow::Result<()> {
-        *files() = None;
-        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
+    pub fn clear(owner: isize) -> anyhow::Result<()> {
+        clear_with_sequence(owner).map(|_| ())
+    }
+    // A copy from hyperdrive must expire on the very next local copy (#6357).
+    pub fn clear_with_sequence(_owner: isize) -> anyhow::Result<u32> {
+        let mut current = files();
+        *current = None;
+        Ok(SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1))
     }
     pub fn sequence() -> u32 { SEQUENCE.load(std::sync::atomic::Ordering::Relaxed) }
     pub fn set_files(_owner: isize, paths: &[PathBuf], kind: Transfer) -> anyhow::Result<()> {
-        *files() = (!paths.is_empty()).then(|| (paths.to_vec(), kind));
+        let mut current = files();
+        *current = (!paths.is_empty()).then(|| (paths.to_vec(), kind));
         SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
@@ -1227,6 +1232,11 @@ pub mod clipboard {
             set_files(0, &[], Transfer::Copy).unwrap();
             assert!(!has_files(), "nothing copied is an empty clipboard");
             set_files(0, &[PathBuf::from("/a")], Transfer::Copy).unwrap();
+            let cloud = clear_with_sequence(0).unwrap();
+            assert_eq!(sequence(), cloud);
+            assert_eq!(get_files(0).unwrap(), None);
+            set_files(0, &[PathBuf::from("/b")], Transfer::Copy).unwrap();
+            assert_ne!(sequence(), cloud);
             clear(0).unwrap();
             assert_eq!(get_files(0).unwrap(), None);
         }

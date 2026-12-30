@@ -1,12 +1,13 @@
-//! A letter belongs to one private rcd generation. Only that helper can
-//! unmount it. Windows' drive list alone never proves ownership.
+//! Only the rclone instance that mounted a drive can disconnect it.
 use super::{Accounts, CloudError, MANAGER, Manager, REQUEST, RcClient, Request, current};
 use crate::prompt::{self, Button, Choice, Kind};
 use crate::{status_center, t};
 use anyhow::{Result, bail, ensure};
 use gpui::{App, AppContext, Window};
 use rf_core::hyperdrive::CloudPath;
-use rf_win::{drives, fileops::Tracker};
+#[cfg(any(windows, test))]
+use rf_win::drives;
+use rf_win::fileops::Tracker;
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,6 +20,7 @@ pub(crate) enum End {
     Idle,
     Quit,
     Restart,
+    #[cfg(windows)]
     SignOut,
 }
 
@@ -33,7 +35,7 @@ enum Phase {
 
 struct Drive {
     name: String,
-    letter: char,
+    letter: Option<char>,
     read_only: bool,
     phase: Phase,
     uncertain: bool,
@@ -59,8 +61,9 @@ impl Drives {
 
     pub(super) fn holds(&self, name: &str) -> bool { self.items.iter().any(|d| d.name == name) }
 
+    #[cfg(any(windows, test))]
     fn reserved(&self) -> u32 {
-        self.items.iter().filter_map(|d| drives::letter_bit(d.letter)).fold(0, |m, b| m | b)
+        self.items.iter().filter_map(|d| d.letter.and_then(drives::letter_bit)).fold(0, |m, b| m | b)
     }
 
     fn can_mount(&self) -> bool {
@@ -77,7 +80,7 @@ pub(super) fn probe(cx: &mut App) {
         state.generation
     };
     cx.spawn(async move |cx| {
-        let available = cx.background_spawn(async { drives::winfsp_installed() }).await;
+        let available = cx.background_spawn(async { available() }).await;
         {
             let mut state = MANAGER.lock();
             if state.generation != generation { return; }
@@ -98,7 +101,7 @@ fn action(state: &Manager, name: &str) -> Option<Control> {
     if !state.enabled || state.changing { return None; }
     let generation = state.generation;
     if let Some(d) = state.drives.items.iter().find(|d| d.name == name) {
-        return Some(Control { generation, letter: Some(d.letter), phase: Some(d.phase) });
+        return Some(Control { generation, letter: d.letter, phase: Some(d.phase) });
     }
     if !state.drives.can_mount() || state.configuring { return None; }
     state.authorize(generation, &CloudPath::root(name)?).ok()?;
@@ -119,10 +122,23 @@ fn title() -> &'static str { t!("hyperdrive sürücüsü") }
 fn mount_label() -> &'static str { t!("Sürücü olarak bağla") }
 fn unmount_label() -> &'static str { t!("Sürücüyü ayır") }
 fn force_label() -> &'static str { t!("Yine de ayır") }
+#[cfg(windows)]
+fn available() -> bool { drives::winfsp_installed() }
+
+#[cfg(target_os = "linux")]
+fn available() -> bool {
+    std::path::Path::new("/dev/fuse").exists() && (rf_win::on_path("fusermount3") || rf_win::on_path("fusermount"))
+}
+
+#[cfg(target_os = "linux")]
+fn unavailable() -> &'static str { t!("hyperdrive sürücüsü bağlanamadı. FUSE kurulumunu ve bağlama klasörünü kontrol edin.") }
+#[cfg(windows)]
 fn unavailable() -> &'static str { t!("hyperdrive sürücüsü bağlanamadı. WinFsp kurulumunu ve sürücü harfini kontrol edin.") }
 fn failure() -> &'static str { t!("hyperdrive sürücüsü ayrılamadı. Açık dosyaları kapatıp yeniden deneyin.") }
 
 impl Control {
+    pub fn attached(self) -> bool { self.phase.is_some() }
+
     pub fn busy(self) -> bool {
         matches!(self.phase, Some(Phase::Opening | Phase::Checking | Phase::Force(_)))
     }
@@ -135,10 +151,7 @@ impl Control {
             Some(Phase::Checking | Phase::Force(_)) => t!("Bağlantı kesiliyor…"),
             Some(Phase::Mounted) => unmount_label(),
         };
-        match self.letter {
-            Some(letter) => format!("{label} · {name} ({letter}:)"),
-            None => format!("{label} · {name}"),
-        }
+        caption(label, name, self.letter)
     }
 
     pub fn click(self, name: &str, window: &mut Window, cx: &mut App) {
@@ -170,6 +183,7 @@ impl Control {
     }
 }
 
+#[cfg(any(windows, test))]
 fn selected(input: &str, free: &[char]) -> Option<char> {
     let input = input.trim();
     let mut chars = input.strip_suffix(':').unwrap_or(input).chars();
@@ -177,10 +191,43 @@ fn selected(input: &str, free: &[char]) -> Option<char> {
     (chars.next().is_none() && free.contains(&letter)).then_some(letter)
 }
 
+#[cfg(any(windows, test))]
 fn suggested(preferred: Option<char>, free: &[char]) -> Option<char> {
     preferred.filter(|c| free.contains(c)).or_else(|| free.first().copied())
 }
 
+#[cfg(target_os = "linux")]
+fn folder(name: &str) -> Option<String> {
+    if !rf_core::hyperdrive::remote_usable(name) || !rf_core::hyperdrive::valid_leaf(name) { return None; }
+    let path = std::path::absolute(super::data_dir()?).ok()?.join("mounts").join(name);
+    path.into_os_string().into_string().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn choose(generation: u64, name: String, window: &mut Window, cx: &mut App) {
+    let owner = window.window_handle();
+    cx.spawn(async move |cx| {
+        let account = name.clone();
+        let point = cx.background_spawn(async move { folder(&account) }).await;
+        let _ = owner.update(cx, |_, window, cx| {
+            if current(generation).is_err() || prompt::active_id(cx).is_some() { return; }
+            let Some(point) = point else { return prompt::notice(title(), unavailable().into(), window, cx) };
+            let access = Rc::new(Cell::new(0));
+            let choice = Choice {
+                label: t!("İzin").into(), options: vec![t!("Okuma ve yazma").into(), t!("Salt okunur").into()],
+                selected: access.clone(),
+            };
+            prompt::show_with(mount_label(), Some(point), None, vec![choice], vec![
+                Button::new(t!("Bağla"), Kind::Primary, move |_, _, cx| {
+                    start(generation, name.clone(), None, access.get() == 1, cx)
+                }),
+                Button::cancel(),
+            ], window, cx);
+        });
+    }).detach();
+}
+
+#[cfg(windows)]
 fn choose(generation: u64, name: String, window: &mut Window, cx: &mut App) {
     let owner = window.window_handle();
     let reserved = MANAGER.lock().drives.reserved();
@@ -203,7 +250,7 @@ fn choose(generation: u64, name: String, window: &mut Window, cx: &mut App) {
                 Button::new(t!("Bağla"), Kind::Primary, move |input, _, cx| {
                     let letter = selected(&input.unwrap_or_default(), &free)
                         .ok_or_else(|| t!("Listeden boş bir sürücü harfi girin.").to_string())?;
-                    start(generation, name.clone(), letter, access.get() == 1, cx)
+                    start(generation, name.clone(), Some(letter), access.get() == 1, cx)
                 }),
                 Button::cancel(),
             ], window, cx);
@@ -211,35 +258,45 @@ fn choose(generation: u64, name: String, window: &mut Window, cx: &mut App) {
     }).detach();
 }
 
-fn start(generation: u64, name: String, letter: char, read_only: bool, cx: &mut App) -> Result<(), String> {
+fn caption(action: &str, name: &str, letter: Option<char>) -> String {
+    match letter {
+        Some(letter) => format!("{action} · {name} ({letter}:)"),
+        None => format!("{action} · {name}"),
+    }
+}
+
+fn start(generation: u64, name: String, letter: Option<char>, read_only: bool, cx: &mut App) -> Result<(), String> {
     {
         let mut state = MANAGER.lock();
         if action(&state, &name) != Some(Control { generation, letter: None, phase: None })
-            || state.drives.items.iter().any(|d| d.letter == letter) {
+            || (letter.is_some() && state.drives.items.iter().any(|d| d.letter == letter)) {
             return Err(unavailable().into());
         }
         state.drives.items.push(Drive { name: name.clone(), letter, read_only, phase: Phase::Opening, uncertain: false });
     }
     let account = name.clone();
-    let id = status_center::start_with_id(cx, format!("{} · {name} ({letter}:)", mount_label()), move |tracker| {
+    let opened = name.clone();
+    let id = status_center::start_with_id(cx, caption(mount_label(), &name, letter), move |tracker| {
         mount(generation, &account, letter, read_only, &tracker)
     }, Some(Box::new(move |ok, cx| {
         {
             let mut state = MANAGER.lock();
             if state.generation != generation { return; }
-            state.drives.items.retain(|d| d.letter != letter || ok || d.uncertain);
-            if let Some(d) = state.drives.items.iter_mut().find(|d| d.letter == letter) {
+            state.drives.items.retain(|d| d.name != opened || ok || d.uncertain);
+            if let Some(d) = state.drives.items.iter_mut().find(|d| d.name == opened) {
                 d.phase = Phase::Mounted;
             }
         }
         if ok {
-            crate::settings::update(cx, |s| { s.hyperdrive_letters.insert(name, letter); });
+            if let Some(letter) = letter {
+                crate::settings::update(cx, |s| { s.hyperdrive_letters.insert(opened, letter); });
+            }
             reconcile(generation, cx);
         }
         changed(generation, cx);
     })));
     if id == 0 {
-        MANAGER.lock().drives.items.retain(|d| d.letter != letter);
+        MANAGER.lock().drives.items.retain(|d| d.name != name);
         return Err(unavailable().into());
     }
     status_center::mark_cloud(cx, id);
@@ -260,19 +317,45 @@ fn call_within(client: &RcClient, request: Request<'_>, timeout: Duration) -> Re
     Ok(reply)
 }
 
-fn listed(reply: &Value, letter: char) -> Option<bool> {
+fn listed(reply: &Value, target: &str) -> Option<bool> {
     let points = reply.get("mountPoints")?;
     if points.is_null() { return Some(false); }
     for entry in points.as_array()? {
         let point = entry.as_str().or_else(|| entry.get("MountPoint").or_else(|| entry.get("mountPoint"))?.as_str())?;
-        if point.eq_ignore_ascii_case(&format!("{letter}:")) { return Some(true); }
+        if point == target || (target.ends_with(':') && point.eq_ignore_ascii_case(target)) { return Some(true); }
     }
     Some(false)
 }
 
-fn mount(generation: u64, name: &str, letter: char, read_only: bool, tracker: &Tracker) -> Result<bool> {
+fn target(name: &str, letter: Option<char>) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    if letter.is_none() { return folder(name); }
+    #[cfg(windows)]
+    let _ = name;
+    letter.map(|l| format!("{l}:"))
+}
+
+// A mount must never hide existing files or follow a link supplied by
+// another program. Let FUSE do its own empty-folder check as well (#6357).
+#[cfg(target_os = "linux")]
+fn prepare(point: &std::path::Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+    let parent = point.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    fs::DirBuilder::new().mode(0o700).recursive(true).create(parent)?;
+    if !parent.symlink_metadata()?.is_dir() { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    match fs::DirBuilder::new().mode(0o700).create(point) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if point.symlink_metadata()?.is_dir() && point.read_dir()?.next().is_none() { Ok(()) } else { Err(e) }
+        }
+        other => other,
+    }
+}
+
+fn mount(generation: u64, name: &str, letter: Option<char>, read_only: bool, tracker: &Tracker) -> Result<bool> {
     let failed = || anyhow::anyhow!(unavailable());
-    ensure!(super::program().is_some() && drives::winfsp_installed(), "{}", unavailable());
+    ensure!(super::program().is_some() && available(), "{}", unavailable());
+    #[cfg(windows)]
     ensure!(rf_win::helper::watch_session(), "{}", unavailable());
     let client = super::connect().map_err(|_| failed())?;
     ensure!(client.generation == generation && client.list_remotes(None).is_ok_and(|v| v.iter().any(|n| n == name)), "{}", unavailable());
@@ -288,21 +371,25 @@ fn mount(generation: u64, name: &str, letter: char, read_only: bool, tracker: &T
         lock.try_lock().map_err(|_| anyhow::anyhow!(t!("Başka bir hyperdrive oturumu yazma önbelleğini kullanıyor.")))?;
         let _ = attempt.cache_lock.set(lock);
     }
-    ensure!(drives::free_mount_letters(0).contains(&letter), "{}", unavailable());
+    let point = target(name, letter).ok_or_else(failed)?;
+    #[cfg(windows)]
+    ensure!(drives::free_mount_letters(0).contains(&letter.ok_or_else(failed)?), "{}", unavailable());
+    #[cfg(target_os = "linux")]
+    prepare(std::path::Path::new(&point)).map_err(|_| failed())?;
     if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
-    let result = call(&client, Request::Mount(name, letter, read_only));
-    if result.as_ref().is_ok_and(|v| v["mountPoint"] == format!("{letter}:")) { return Ok(true); }
+    let result = call(&client, Request::Mount(name, &point, read_only));
+    if result.as_ref().is_ok_and(|v| v["mountPoint"] == point) { return Ok(true); }
     if matches!(result, Err(CloudError::Denied | CloudError::Missing | CloudError::Unsupported)) {
         return Err(failed());
     }
     // A lost response can leave a writable drive. Query only our own helper,
     // never submit the mount a second time or infer success from a DOS letter.
-    match call(&client, Request::Mounts).ok().and_then(|v| listed(&v, letter)) {
+    match call(&client, Request::Mounts).ok().and_then(|v| listed(&v, &point)) {
         Some(true) => Ok(true),
         Some(false) if matches!(result, Err(CloudError::InvalidReply)) => Err(failed()),
         _ => {
             let mut state = MANAGER.lock();
-            if state.generation == generation && let Some(d) = state.drives.items.iter_mut().find(|d| d.letter == letter) {
+            if state.generation == generation && let Some(d) = state.drives.items.iter_mut().find(|d| d.name == name) {
                 d.uncertain = true;
             }
             bail!("{}", t!("hyperdrive sürücüsünün durumu doğrulanamadı. Ayırmayı yeniden deneyin."))
@@ -348,36 +435,38 @@ fn drain(generation: u64, name: &str, cx: &mut App) {
         (d.letter, d.read_only, d.uncertain)
     };
     let account = name.to_owned();
-    let id = status_center::start_with_id(cx, format!("{} · {name} ({letter}:)", unmount_label()), move |tracker| {
+    let closing = name.to_owned();
+    let id = status_center::start_with_id(cx, caption(unmount_label(), name, letter), move |tracker| {
         unmount(generation, &account, letter, read_only, uncertain, &tracker)
     }, Some(Box::new(move |ok, cx| {
         {
             let mut state = MANAGER.lock();
             if state.generation != generation { return; }
             if ok {
-                state.drives.items.retain(|d| d.letter != letter);
+                state.drives.items.retain(|d| d.name != closing);
             } else {
                 state.drives.after = None;
-                if let Some(d) = state.drives.items.iter_mut().find(|d| d.letter == letter) {
+                if let Some(d) = state.drives.items.iter_mut().find(|d| d.name == closing) {
                     d.phase = Phase::Mounted;
                 }
             }
         }
-        if ok && !uncertain { crate::workspace::drive_gone(letter, cx); }
+        if ok && !uncertain && let Some(letter) = letter { crate::workspace::drive_gone(letter, cx); }
         changed(generation, cx);
     })));
     if id == 0 {
         let mut state = MANAGER.lock();
         state.drives.after = None;
-        if let Some(d) = state.drives.items.iter_mut().find(|d| d.letter == letter) { d.phase = Phase::Mounted; }
+        if let Some(d) = state.drives.items.iter_mut().find(|d| d.name == name) { d.phase = Phase::Mounted; }
         return;
     }
     status_center::mark_cloud(cx, id);
     cx.refresh_windows();
 }
 
-fn unmount(generation: u64, name: &str, letter: char, read_only: bool, uncertain: bool, tracker: &Tracker) -> Result<bool> {
+fn unmount(generation: u64, name: &str, letter: Option<char>, read_only: bool, uncertain: bool, tracker: &Tracker) -> Result<bool> {
     let failed = || anyhow::anyhow!(failure());
+    let point = target(name, letter).ok_or_else(failed)?;
     let attempt = MANAGER.lock().attempt.clone().ok_or_else(failed)?;
     let client = attempt.ready.get().and_then(|r| r.as_ref().ok()).ok_or_else(failed)?;
     ensure!(client.generation == generation, "{}", failure());
@@ -386,7 +475,7 @@ fn unmount(generation: u64, name: &str, letter: char, read_only: bool, uncertain
         return Err(failed());
     }
     if uncertain {
-        match call(client, Request::Mounts).ok().and_then(|v| listed(&v, letter)) {
+        match call(client, Request::Mounts).ok().and_then(|v| listed(&v, &point)) {
             Some(true) => {}
             Some(false) => return Ok(true),
             None => return Err(failed()),
@@ -400,7 +489,7 @@ fn unmount(generation: u64, name: &str, letter: char, read_only: bool, uncertain
         let proceed = {
             let mut state = MANAGER.lock();
             ensure!(state.generation == generation, "{}", failure());
-            let d = state.drives.items.iter_mut().find(|d| d.letter == letter && d.name == name).ok_or_else(failed)?;
+            let d = state.drives.items.iter_mut().find(|d| d.name == name).ok_or_else(failed)?;
             may_unmount(&mut d.phase, count, read_only || quiet)
         };
         if proceed { break; }
@@ -413,20 +502,22 @@ fn unmount(generation: u64, name: &str, letter: char, read_only: bool, uncertain
         std::thread::sleep(Duration::from_millis(750));
     }
     if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
-    if call(client, Request::Unmount(letter)).is_err() {
+    if call(client, Request::Unmount(&point)).is_err() {
         // If both replies were lost, recheck ownership on the next attempt
         // before asking for a VFS that may already have gone away.
-        match call(client, Request::Mounts).ok().and_then(|v| listed(&v, letter)) {
+        match call(client, Request::Mounts).ok().and_then(|v| listed(&v, &point)) {
             Some(false) => {}
             present => {
                 let mut state = MANAGER.lock();
-                if state.generation == generation && let Some(d) = state.drives.items.iter_mut().find(|d| d.letter == letter) {
+                if state.generation == generation && let Some(d) = state.drives.items.iter_mut().find(|d| d.name == name) {
                     d.uncertain = present.is_none();
                 }
                 return Err(failed());
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    let _ = std::fs::remove_dir(&point);
     Ok(true)
 }
 
@@ -463,6 +554,7 @@ fn changed(generation: u64, cx: &mut App) {
         if state.generation != generation { return; }
         if state.drives.active() { (true, state.drives.after) } else { (false, state.drives.after.take()) }
     };
+    #[cfg(windows)]
     if !active || end.is_none() { rf_win::helper::clear_session_reason(); }
     let Some(end) = end else { return };
     if active {
@@ -474,12 +566,15 @@ fn changed(generation: u64, cx: &mut App) {
         End::Idle if !crate::workspace::any_main_window(cx) => crate::quit_when_idle(cx),
         End::Quit => crate::background::quit_all(cx),
         End::Restart => crate::restart(cx),
-        End::SignOut | End::Idle => {}
+        #[cfg(windows)]
+        End::SignOut => {}
+        End::Idle => {}
     }
 }
 
 // Windows gives the whole process only a few seconds. Check the private
 // helper on the session worker without holding any UI or manager lock.
+#[cfg(windows)]
 fn session_check(ending: bool) -> Option<String> {
     let (attempt, drives) = {
         let state = MANAGER.lock();
@@ -496,7 +591,9 @@ fn session_check(ending: bool) -> Option<String> {
         if ending {
             // WM_ENDSESSION also follows an explicit Windows override.
             if phase != Phase::Opening && let Ok(left) = super::remaining(deadline) {
-                let _ = call_within(client, Request::Unmount(letter), left);
+                if let Some(point) = target(&name, letter) {
+                    let _ = call_within(client, Request::Unmount(&point), left);
+                }
             }
         } else if !read_only {
             match uploads(client, &name, false, deadline) {
@@ -514,6 +611,7 @@ fn session_check(ending: bool) -> Option<String> {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn guard_sign_out(cx: &mut App) {
     use futures::StreamExt;
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
@@ -530,6 +628,9 @@ pub(crate) fn guard_sign_out(cx: &mut App) {
         }
     }).detach();
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod e2e;
 
 #[cfg(test)]
 mod tests {
@@ -563,7 +664,7 @@ mod tests {
         state.drives.available = true;
         state.publish(0, Ok(vec!["Work".to_string(), "Home".to_string()].into()));
         let original = action(&state, "Work").unwrap();
-        state.drives.items.push(Drive { name: "Work".into(), letter: 'Y', read_only: false, phase: Phase::Opening, uncertain: false });
+        state.drives.items.push(Drive { name: "Work".into(), letter: Some('Y'), read_only: false, phase: Phase::Opening, uncertain: false });
         assert!(action(&state, "Work").unwrap().busy());
         assert_eq!(action(&state, "Home"), None);
         state.drives.items[0].phase = Phase::Mounted;
@@ -596,26 +697,54 @@ mod tests {
 
     #[test]
     fn mounts_use_an_explicit_network_letter_and_account_root() {
-        let (method, body, _) = Request::Mount("Work", 'Z', false).parts();
+        let (method, body, _) = Request::Mount("Work", "Z:", false).parts();
         assert_eq!(method, "mount/mount");
         assert_eq!(body, json!({"fs":"Work:", "mountPoint":"Z:", "network_mode":true,
             "volname":"hyperdrive-Z", "read_only":false, "vfs_cache_mode":"writes"}));
-        let read = Request::Mount("Work", 'Y', true).parts().1;
+        let read = Request::Mount("Work", "Y:", true).parts().1;
         assert_eq!(read["read_only"], true);
         assert_eq!(read["vfs_cache_mode"], "off");
         for (request, method, body) in [
             (Request::Mounts, "mount/listmounts", json!({})),
             (Request::VfsStats("Work"), "vfs/stats", json!({"fs":"Work:"})),
             (Request::VfsQueue("Work"), "vfs/queue", json!({"fs":"Work:"})),
-            (Request::Unmount('Z'), "mount/unmount", json!({"mountPoint":"Z:"})),
+            (Request::Unmount("Z:"), "mount/unmount", json!({"mountPoint":"Z:"})),
         ] {
             let (path, payload, _) = request.parts();
             assert_eq!((path, payload), (method, body));
         }
-        assert_eq!(listed(&json!({"mountPoints":[{"MountPoint":"Z:"}]}), 'Z'), Some(true));
-        assert_eq!(listed(&json!({"mountPoints":["Y:"]}), 'Z'), Some(false));
-        assert_eq!(listed(&json!({"mountPoints":[{}]}), 'Z'), None);
-        assert_eq!(listed(&json!({}), 'Z'), None);
+        assert_eq!(listed(&json!({"mountPoints":[{"MountPoint":"Z:"}]}), "Z:"), Some(true));
+        assert_eq!(listed(&json!({"mountPoints":["Y:"]}), "Z:"), Some(false));
+        assert_eq!(listed(&json!({"mountPoints":[{}]}), "Z:"), None);
+        assert_eq!(listed(&json!({}), "Z:"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_mount_needs_an_empty_folder_of_its_own() {
+        let root = std::env::temp_dir().join(format!("rf-mount-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let point = root.join("Test files");
+        prepare(&point).unwrap();
+        prepare(&point).unwrap();
+        let file = point.join("keep.txt");
+        std::fs::write(&file, b"keep").unwrap();
+        assert!(prepare(&point).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), b"keep");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&point, &link).unwrap();
+        assert!(prepare(&link).is_err());
+        assert!(prepare(&link.join("another")).is_err());
+        for name in [".", "..", "/outside", "other:folder"] {
+            assert!(folder(name).is_none());
+        }
+        let path = point.to_str().unwrap();
+        let args = Request::Mount("Work", path, true).parts().1;
+        assert_eq!(args, json!({"fs":"Work:", "mountPoint":path, "read_only":true, "vfs_cache_mode":"off"}));
+        assert_eq!(listed(&json!({"mountPoints":[{"MountPoint":path}]}), path), Some(true));
+        assert_eq!(listed(&json!({"mountPoints":[path.to_uppercase()]}), path), Some(false));
+        assert_eq!(Request::Unmount(path).parts().1, json!({"mountPoint":path}));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
