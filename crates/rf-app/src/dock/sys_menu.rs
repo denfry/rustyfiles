@@ -124,7 +124,7 @@ fn linux_rows(mut rows: Vec<Row>, monitor: bool, has_page: impl Fn(&str) -> bool
         }
     }
     rows.retain(|r| match r.act {
-        Act::Open(_) | Act::TerminalAdmin | Act::Run => false,
+        Act::Open(_) | Act::TerminalAdmin => false,
         Act::TaskManager => monitor,
         Act::Uri(uri) => has_page(uri),
         _ => true,
@@ -679,6 +679,12 @@ impl MenuView {
                     }
                 }
                 self.finish_chosen(cx);
+                #[cfg(target_os = "linux")]
+                // Release the menu's keyboard grab before focusing the Run field (#4875).
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(Duration::from_millis(u64::from(geo::ANIM_MS) + 60)).await;
+                    cx.update(|cx| super::panel::shortcut(super::control::Shortcut::Run, cx));
+                }).detach();
             }
             Act::OwnSettings => {
                 rf_win::look::win::allow_any_foreground();
@@ -1015,7 +1021,7 @@ mod tests {
     fn linux_only_offers_the_desktop_tools_it_can_launch() {
         let rows = super::linux_rows(rows(), false, |uri| uri == "ms-settings:network");
         let actions: Vec<_> = rows.iter().map(|r| r.act).collect();
-        assert_eq!(actions, [Act::Uri("ms-settings:network"), Act::Terminal, Act::OwnSettings, Act::Files, Act::Power]);
+        assert_eq!(actions, [Act::Uri("ms-settings:network"), Act::Terminal, Act::OwnSettings, Act::Files, Act::Run, Act::Power]);
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub mod iconwatch;
 pub mod lang_hint;
 pub mod launch;
 pub mod power;
+pub mod run;
 pub mod searchmark;
 #[path = "../../../rf-win/src/dock/startdrag.rs"]
 pub mod startdrag;

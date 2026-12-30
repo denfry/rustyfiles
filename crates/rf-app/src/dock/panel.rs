@@ -65,6 +65,9 @@ pub use tray_panel::{OVERFLOW, overflow_rect, toggle_overflow, toggle_overflow_f
 #[path = "eject_panel.rs"]
 mod eject_panel;
 pub use eject_panel::{EJECT, toggle_eject};
+#[cfg(target_os = "linux")]
+#[path = "linux_run.rs"]
+mod linux_run;
 
 /// The Start panel's size when the screen has the room, logical px (642 x 720; `StartHooks::size` shortens it to the room above the
 /// island).
@@ -563,6 +566,7 @@ pub(super) fn shortcut(key: super::control::Shortcut, cx: &mut App) {
         }
         Shortcut::Calendar => CALENDAR,
         Shortcut::Controls => CONTROL_CENTRE_ID,
+        Shortcut::Run => linux_run::RUN,
         Shortcut::App(n) => {
             leave_other_island(None, cx);
             super::open_app_number(n, cx);
@@ -1031,6 +1035,8 @@ pub fn place_again(id: PanelId, cx: &mut App) {
 
 // Start keeps its slot when the setting changes, but the row can live in either window (issue 1939).
 fn panel_anchor(id: PanelId, kind: Kind, cx: &App) -> (Kind, Option<Rect>) {
+    #[cfg(target_os = "linux")]
+    let id = if id == linux_run::RUN { PanelId::START } else { id };
     if id == PanelId::START {
         let kind = host::leading_kind(cx);
         // the shared row's leading rect inside the middle glass when merged; the island's glass as it is drawn when not

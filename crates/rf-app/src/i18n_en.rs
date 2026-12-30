@@ -2047,6 +2047,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows bu sürücüyü başka bir tür olarak bildiriyor; kopyalama hızı seçtiğiniz türe göre ayarlanır.", "Windows reports this drive as another kind; copying is set up for the kind you chose."),
     ("Kopyalama, başka sürücüye taşıma ve kalıcı silme kendi paralel motorumuzla. Kapalıyken her şey Windows'un motoruyla yapılır.", "Copying, moving to another drive and permanent deletion use our own parallel engine. When off, Windows' engine does everything."),
     ("Çalıştır", "Run"),
+    ("Program, dosya, klasör veya adres", "Program, file, folder or address"),
     ("Sabitle", "Pin"),
     ("Üstte tut", "Keep on top"),
     ("Birlikte aç", "Open with"),

@@ -124,6 +124,10 @@ pub(super) fn create(id: PanelId, cx: &mut App) -> bool {
     if id == PanelId::START {
         return super::create_start(cx);
     }
+    #[cfg(target_os = "linux")]
+    if id == super::linux_run::RUN {
+        return super::linux_run::create(cx);
+    }
     if id == PanelId::CONTROL_CENTRE {
         return super::create_control_centre(cx);
     }

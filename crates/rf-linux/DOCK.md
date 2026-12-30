@@ -13,6 +13,10 @@ the switch in Settings to stop future starts.
 - Open Start for installed applications. Type a name and press Enter to launch it.
   Right-click an app or press Menu or Shift+F10 to see its pinning options
   and any actions from its desktop file. Use the arrows to select a command.
+- Right-click Start and choose **Run** to enter a command, file, folder or
+  address. Use quotes around arguments with spaces. Programs start in your
+  home directory. The dock passes arguments directly to the program and
+  leaves shell operators such as pipes and redirection as plain arguments.
 - Right-click an app to pin or unpin it. Click a running app to switch to
   its window or minimize it on desktops that support this. Enable window
   cycling in Dock settings to visit each window by clicking the same icon.
@@ -80,6 +84,7 @@ The dock leaves your desktop's key bindings alone.
 | `rustyfiles --dock search` | Open Search. With separate Start and Search enabled, switch between the two without closing the panel. |
 | `rustyfiles --dock controls` | Open or close the control centre. |
 | `rustyfiles --dock calendar` | Open or close the calendar. |
+| `rustyfiles --dock run` | Open or close Run. Only the text confirmed in the dialog is used. |
 | `rustyfiles --dock 1` through `rustyfiles --dock 9`, then `rustyfiles --dock 0` | Click one of the first ten apps on the main dock, skipping folders and dividers. |
 
 These commands also start the dock when it is closed. They leave your
