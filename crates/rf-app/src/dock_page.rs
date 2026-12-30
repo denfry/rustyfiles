@@ -3639,7 +3639,8 @@ mod tests {
         assert!(rows.iter().any(|e| e.field == "dock_network_speed"));
         assert!(rows.iter().any(|e| e.field == "dock_volume_bar"));
         assert!(rows.iter().any(|e| e.field == "dock_network_brightness"));
-        assert!(rows.iter().all(|e| e.field != "dock_clock_clips"));
+        assert!(rows.iter().any(|e| e.field == "dock_clock_clips"));
+        assert!(!crate::settings::Settings::default().dock_clock_clips);
         assert!(rows.iter().any(|e| e.field == "dock_autohide"));
         assert!(rows.iter().any(|e| e.field == "dock_reveal_delay"));
         assert!(rows.iter().any(|e| e.field == "dock_autohide_slide"));
