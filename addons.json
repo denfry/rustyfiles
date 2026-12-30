@@ -227,7 +227,7 @@
     {
       "id": "rustyisland",
       "name": "rustyisland",
-      "version": "1.0.1",
+      "version": "1.0.4",
       "license": "MIT",
       "by": "community",
       "author": "CHEYCKIT",
@@ -236,9 +236,9 @@
       "icon": "https://raw.githubusercontent.com/CHEYCKIT/rustyisland/main/assets/rustyisland.svg",
       "files": {
         "x64": {
-          "url": "https://github.com/CHEYCKIT/rustyisland/releases/download/v1.0.1/rustyisland-1.0.1-x64.zip",
-          "sha256": "26ec3c6c6dd6da93eb988f6c223f54c40f69bcdaa5e9e0b03e7a0ca00fd82390",
-          "size": 7222129
+          "url": "https://github.com/CHEYCKIT/rustyisland/releases/download/v1.0.4/rustyisland-1.0.4-x64.zip",
+          "sha256": "ef7a5af0280e0499ebc74f14847380c0f60fa6e8925a65dbb2c662d59f71125f",
+          "size": 7245691
         }
       },
       "summary": "A notch at the top of the screen: Windows notifications, music controls and a clipboard history",
@@ -1174,31 +1174,31 @@
     {
       "id": "perchwalls",
       "name": "PerchWalls",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "license": "MIT",
       "by": "community",
       "author": "lenase0077",
       "experimental": true,
       "source": "https://github.com/lenase0077/perchwalls",
-      "icon": "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.1/assets/icon-256.png",
+      "icon": "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.2/assets/icon-256.png",
       "files": {
         "x64": {
-          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.1/perchwalls-0.1.1-x64.zip",
-          "sha256": "0d5fdbacbe2ecb64e795ac2025dd56fa603b9bed314ef7b0a9d6604ce652639b",
-          "size": 393310
+          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.2/perchwalls-0.1.2-x64.zip",
+          "sha256": "bb88a964f141f0176b8f2bbcaf4019e5c57c5ef1504d3c4f39dae46338dcb8f2",
+          "size": 424887
         },
         "arm64": {
-          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.1/perchwalls-0.1.1-arm64.zip",
-          "sha256": "de5bd928a19277db58bb625a766db0f57d92ade42b4b8ab62d854bdda73c1dbc",
-          "size": 379191
+          "url": "https://github.com/lenase0077/perchwalls/releases/download/v0.1.2/perchwalls-0.1.2-arm64.zip",
+          "sha256": "d25d8c1aa3ab8473a89d628ff8ad61049cc81c67ddd4bc1a8778f50edf53ff0c",
+          "size": 408141
         }
       },
       "uninstall": "--uninstall",
       "summary": "Daily wallpaper picker with 9 sections, one-click backup and automatic accent colors (adapted from PixelPerch)",
-      "description": "PerchWalls brings PixelPerch's Wallpapers module (MIT, by Rover1218) to rustyfiles as a lightweight native add-on (~0.8 MB). Browse 9 daily-rotating sections (Calm, Anime, Ghibli, Nature, Space, City, Minimal, Today, Photos), crop images automatically to your largest monitor, keep a backup of your original wallpaper (\"Your wallpaper\") for one-click restore, and optionally turn on Daily auto-change. Follows rustyfiles' look.json (theme, colors, accent, font, text size, 13 languages: en, es, pt-BR, de, fr, tr, ru, ja, ko, vi, hi, zh-Hans, zh-Hant) and uses rf-glass for HyperGlass with automatic Mica/Acrylic/Solid fallback. Network requests only go to bing.com, wallhaven.cc (SFW only), and picsum.photos when browsing or refreshing.",
-      "usage": "Install it, then click Open. Pick a section, click any wallpaper to apply it, click \"Your wallpaper\" to restore your original one, or toggle Daily on the active section. Press F5 or R to refresh and Esc to close. Settings and cache are stored in %APPDATA%\\PerchWalls; no Run keys or shell hooks are registered, and --uninstall exits cleanly.",
+      "description": "PerchWalls brings PixelPerch's Wallpapers module (MIT, by Rover1218) to rustyfiles as a lightweight native add-on (~0.8 MB). Browse 9 daily-rotating sections (Calm, Anime, Ghibli, Nature, Space, City, Minimal, Today, Photos), crop images automatically to your largest monitor, keep a backup of your original wallpaper (\"Your wallpaper\") for one-click restore, and optionally turn on Daily auto-change (registers a limited-privilege Windows Scheduled Task, PerchWallsDaily, running --daily silently once a day with no window or console; removed when toggled off or on --uninstall). Follows rustyfiles' look.json (theme, colors, accent, font, text size, 13 languages: en, es, pt-BR, de, fr, tr, ru, ja, ko, vi, hi, zh-Hans, zh-Hant) and uses rf-glass for HyperGlass with automatic Mica/Acrylic/Solid fallback. Network requests only go to bing.com, wallhaven.cc (SFW only), and picsum.photos when browsing or refreshing.",
+      "usage": "Install it, then click Open. Pick a section, click any wallpaper to apply it, click \"Your wallpaper\" to restore your original one, or toggle Daily on the active section (off by default; when turned on, creates the PerchWallsDaily scheduled task pointing at the current junction so updates keep it valid). Press F5 or R to refresh and Esc to close. Settings and cache are stored in %APPDATA%\\PerchWalls; --uninstall removes the scheduled task and exits cleanly.",
       "screenshots": [
-        "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.1/assets/screenshot.png"
+        "https://raw.githubusercontent.com/lenase0077/perchwalls/v0.1.2/assets/screenshot.png"
       ]
     },
     {
@@ -1232,7 +1232,7 @@
     {
       "id": "rustytouchpad",
       "name": "RustyTouchpad",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "license": "MIT",
       "by": "community",
       "author": "zaremohammadtaha-hub",
@@ -1240,26 +1240,26 @@
       "source": "https://github.com/zaremohammadtaha-hub/rustytouchpad",
       "files": {
         "x64": {
-          "url": "https://github.com/zaremohammadtaha-hub/rustytouchpad/releases/download/v0.4.0/rustytouchpad-0.4.0-x64.zip",
-          "sha256": "27f667f3a70d6f07130a0b37d80ce03f9a7bd0b2b49464e9953bdd200d6ca219",
-          "size": 355268
+          "url": "https://github.com/zaremohammadtaha-hub/rustytouchpad/releases/download/v0.5.0/rustytouchpad-0.5.0-x64.zip",
+          "sha256": "40b7cacd10ceaec2e55f45e1da35600c2e208bfee43e82caa8a9e5cbf29a61d4",
+          "size": 431835
         },
         "arm64": {
-          "url": "https://github.com/zaremohammadtaha-hub/rustytouchpad/releases/download/v0.4.0/rustytouchpad-0.4.0-arm64.zip",
-          "sha256": "f8b16625691a1368162d32e913aaf881dea697d73b7e0bfaedea98328e350319",
-          "size": 337095
+          "url": "https://github.com/zaremohammadtaha-hub/rustytouchpad/releases/download/v0.5.0/rustytouchpad-0.5.0-arm64.zip",
+          "sha256": "3ae55b2a5bdd2940148bc3b014684c6aea871eea77756d81a18d0b9314e1a368",
+          "size": 414562
         }
       },
       "uninstall": "--uninstall",
-      "icon": "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/rustytouchpad-256.png",
+      "icon": "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/rustytouchpad-256.png",
       "summary": "Touchpad gestures for rustyfiles: a launcher to customise every swipe and tap of two, three and four fingers, smooth volume and brightness, HUD themes and materials",
       "description": "Touchpad gestures read straight from the precision touchpad's raw HID reports, with a launcher where every slot is customisable — two-, three- and four-finger taps, double taps and swipes in all four directions (eighteen slots) — and each can run one of some forty actions: Show Desktop, last window, next window, minimise/maximise/close window, lock the PC, open rustyfiles, Explorer, Terminal, Settings or a screenshot, tab and navigation shortcuts, editing, media keys, and smooth volume/brightness steps. Tuning sliders set the swipe distances, the level step (1–10%), tap time and the double-tap window shared by two, three and four fingers, with inverted axes and unmute switches. The HUD capsule sits at the bottom centre (or top/corners) and can use rustyfiles' look.json live (theme, colours, accent, font, text size, material), the Windows theme, or Light/Dark/Black, with Auto, HyperGlass, Glass, Solid, Mica or Acrylic materials and a live preview. Volume and brightness show the same capsule; when rustyfiles is the shell and its HyperIsland is on, a built-in panel brightness step puts rustyfiles' own HyperIsland capsule away for the moment so only this capsule is seen. It sends nothing over the network and asks for no administrator rights.",
       "usage": "Install it, then Open it or click its tray icon to open the launcher. On the Gestures page pick an action for every tap, double tap and swipe of two, three and four fingers; on Tuning change the distances, the step size and the tap times; on Appearance choose the HUD's theme, material and position; on General turn on Start with Windows or reset the settings. Everything applies at once. Two-finger swipes, two-finger double tap and four-finger double tap do nothing until you give them an action, so two-finger scrolling keeps working. Set Windows' own 3- and 4-finger touchpad gestures to Nothing so they do not act on the same swipes. --uninstall removes the start-with-Windows entry and the add-on's own settings and log.",
       "screenshots": [
-        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/launcher-gestures.png",
-        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/launcher-tuning.png",
-        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/launcher-appearance.png",
-        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.4.0/assets/hud-volume.png"
+        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/launcher-gestures.png",
+        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/launcher-tuning.png",
+        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/launcher-appearance.png",
+        "https://raw.githubusercontent.com/zaremohammadtaha-hub/rustytouchpad/v0.5.0/assets/hud-volume.png"
       ]
     }
   ]
