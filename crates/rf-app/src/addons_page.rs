@@ -601,6 +601,7 @@ fn details_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("hyperdrive, rclone kullanır. Bulut klasörlerini sekmelerde açabilir, aktarımları Durum Merkezi'nde izleyebilirsiniz. hyperdrive'ı kaldırsanız da hesaplarınız rclone yapılandırmasında kalır.")),
         "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
+        "hypertask" if cfg!(target_os = "linux") => Some(t!("Çalışan işlemleri, hizmetleri ve ağ bağlantılarını listeler. İşlemci, bellek, disk ve ağ kullanımını gösterir.")),
         "hypertask" => Some(t!("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.")),
         "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
         _ => None,
@@ -620,6 +621,7 @@ fn usage_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("Kurulumdan sonra aşağıdaki “hyperdrive hesaplarını göster” seçeneğini açın. Bir hesap ekleyip kenar çubuğundan seçin.")),
         "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
+        "hypertask" if cfg!(target_os = "linux") => Some(t!("Aç düğmesiyle başlatın. GNOME kullanıyorsanız HyperTask penceresindeki klavye simgesinden bir kısayol atayabilirsiniz.")),
         "hypertask" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.")),
         "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
         _ => None,
@@ -1020,7 +1022,7 @@ fn remove(id: String, cx: &mut App) {
 
 /// Starts an add-on's program with rustyfiles' theme and language (it takes them for its first frame: HyperTask's README) and
 /// `extra`, off the interface thread.
-fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
+pub(crate) fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
     start_program_with(exe, extra.map(str::to_string).into_iter().collect(), cx)
 }
 
@@ -1541,7 +1543,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
             // the same setting beside the Dock page's; on Windows only, where the Dock and its table are)
             #[cfg(windows)]
             out.extend(crate::dock_page::rows_of(p, cx.global::<crate::settings::Settings>(), crate::dock_page::Section::HyperTask));
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 let on = cx.global::<crate::settings::Settings>().dock_hypertask;
                 out.push(card(
@@ -1558,6 +1560,9 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
                 p,
                 L::Keyboard,
                 t!("Ctrl+Shift+Esc HyperTask'i açsın"),
+                #[cfg(target_os = "linux")]
+                Some(t!("Rustyfiles penceresinde Ctrl+Shift+Esc tuşlarına bastığınızda kuruluysa HyperTask açılır.")),
+                #[cfg(not(target_os = "linux"))]
                 Some(t!("Ctrl+Shift+Esc tuşlarına basınca Windows'un Görev Yöneticisi yerine HyperTask açılır. Yönetici izni ya da kayıt defteri değişikliği gerekmez; rustyfiles çalışırken geçerlidir. HyperTask kurulu değilse ya da açılamazsa Windows'un Görev Yöneticisi açılır.")),
                 crate::settings_view::switch("addon-hypertask-key", p, key_on, move |_, cx| crate::settings::update(cx, |s| s.hypertask_key = !key_on)),
             ));

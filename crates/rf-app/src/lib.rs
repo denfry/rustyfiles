@@ -2349,6 +2349,8 @@ pub fn main() {
         cx.on_keyboard_layout_change(actions::rebind).detach();
         #[cfg(windows)]
         actions::altgr_enter(cx);
+        #[cfg(target_os = "linux")]
+        actions::hypertask(cx);
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
         #[cfg(windows)]

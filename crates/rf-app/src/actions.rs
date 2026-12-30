@@ -399,6 +399,32 @@ pub fn altgr_enter(cx: &mut App) {
     .detach();
 }
 
+#[cfg(target_os = "linux")]
+fn hypertask_key(key: &Keystroke) -> bool {
+    let m = &key.modifiers;
+    key.key == "escape" && m.control && m.shift && !m.alt && !m.platform
+}
+
+// On Linux the desktop owns global shortcuts. This one works in any rustyfiles window (#6357).
+#[cfg(target_os = "linux")]
+pub fn hypertask(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, _, cx| {
+        if !hypertask_key(&ev.keystroke) || !cx.global::<crate::settings::Settings>().hypertask_key
+            || crate::keymap_editor::capturing(cx).is_some()
+        {
+            return;
+        }
+        cx.stop_propagation();
+        cx.spawn(async move |cx| {
+            if let Some(exe) = cx.background_spawn(async { crate::addons::program("hypertask") }).await {
+                cx.update(|cx| crate::addons_page::start_program(exe, None, cx));
+            }
+        })
+        .detach();
+    })
+    .detach();
+}
+
 /// History navigation shortcuts: Alt+Left/Right plus hardware browser Back/Forward keys
 /// (`VK_BROWSER_BACK` / `VK_BROWSER_FORWARD` on Windows, `XF86Back` / `XF86Forward` on Linux),
 /// which older mice and multimedia keyboards send instead of `XBUTTON1` / `XBUTTON2` (issue 4578).
@@ -703,6 +729,15 @@ mod tests {
 
     fn key(keys: &str) -> Keystroke {
         Keystroke::parse_with_os(keys, OperatingSystem::Windows).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_ctrl_shift_escape_opens_hypertask() {
+        assert!(super::hypertask_key(&key("ctrl-shift-escape")));
+        for other in ["escape", "shift-escape", "ctrl-escape", "ctrl-shift-enter", "ctrl-alt-shift-escape", "ctrl-shift-win-escape"] {
+            assert!(!super::hypertask_key(&key(other)), "{other}");
+        }
     }
 
     #[test]
