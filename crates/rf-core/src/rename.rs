@@ -45,6 +45,8 @@ pub enum Mode {
     Pattern { pattern: String, start: i64, step: i64 },
     Case(CaseKind),
     PrefixSuffix { prefix: String, suffix: String },
+    /// A name typed for each item, in the items' order; `None` for one that stays (issue 7318).
+    Names(Vec<Option<String>>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +104,27 @@ pub fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
     }
+}
+
+/// The first of "name (2).ext", "name (3).ext" ... that `taken` does not know, for a rename to a name that another item has. A
+/// folder's number comes at its end, and a long name is shortened so that the number fits. `None` when they are all taken.
+pub fn free_name(name: &str, is_dir: bool, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let (stem, ext) = split_ext(name, is_dir);
+    (2..10_000u32).find_map(|n| {
+        let tail = format!(" ({n}){ext}");
+        if tail.encode_utf16().count() > 255 {
+            return None;
+        }
+        let mut room = 255usize.saturating_sub(tail.encode_utf16().count());
+        let fits = |c: &char| {
+            let left = room.checked_sub(c.len_utf16());
+            room = left.unwrap_or(0);
+            left.is_some()
+        };
+        let short: String = stem.chars().take_while(fits).collect();
+        let candidate = format!("{}{tail}", short.trim_end());
+        (!taken(&candidate)).then_some(candidate)
+    })
 }
 
 /// Extensions Windows Explorer marks `NeverShowExt` (shortcuts).
@@ -186,9 +209,9 @@ fn expand_pattern(pattern: &str, n: i64, stem: &str, ext: &str, dates: &Dates) -
 
 // CONIN$/CONOUT$ and COM/LPT with a superscript ¹, ² or ³ are device names too, as archive
 // extraction already treats them in rf-archive's windows_safe().
-const RESERVED: [&str; 30] = [
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹",
+const RESERVED: [&str; 32] = [
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "COM¹", "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹",
     "LPT²", "LPT³",
 ];
 
@@ -213,7 +236,22 @@ pub fn number_same_names(names: &[String], is_dir: impl Fn(usize) -> bool, numbe
     while out.len() < names.len() {
         // A taken number advances the counter, but the same item still needs a name.
         let (stem, ext) = split_ext(&names[0], is_dir(out.len()));
-        let candidate = format!("{stem}{}{ext}", number(n));
+        let tail = format!("{}{ext}", number(n));
+        // The number and extension alone can pass the limit, as in free_name; no stem
+        // shortening can save that, so there is no numbered name to give.
+        if tail.encode_utf16().count() > 255 {
+            return None;
+        }
+        // A long name is shortened so that the number fits, as in free_name: a name at the
+        // 255-unit limit otherwise gained a number it could not keep and the rename was refused.
+        let mut room = 255usize.saturating_sub(tail.encode_utf16().count());
+        let fits = |c: &char| {
+            let left = room.checked_sub(c.len_utf16());
+            room = left.unwrap_or(0);
+            left.is_some()
+        };
+        let short: String = stem.chars().take_while(fits).collect();
+        let candidate = format!("{}{tail}", short.trim_end());
         n += 1;
         if !taken(&candidate) {
             out.push(candidate);
@@ -333,6 +371,7 @@ fn transform(item: &RenameItem, idx: usize, spec: &RenameSpec, re: Option<&Resul
             format!("{words}{ext_part}")
         }
         Mode::PrefixSuffix { prefix, suffix } => format!("{prefix}{target}{suffix}"),
+        Mode::Names(names) => names.get(idx).and_then(|n| n.as_deref()).unwrap_or(target).to_string(),
     };
     Ok(format!("{body}{tail}"))
 }
@@ -555,6 +594,25 @@ pub fn fill_tokens(text: &str, n: i64, modified_ms: i64, created_ms: i64) -> Str
 #[cfg(test)]
 mod tests {
     /// A folder's name has no extension: its number goes after the whole name (#6858).
+    /// Issue 7318: names typed one by one keep the extension unless it is renamed too, and go through the same checks as the others.
+    #[test]
+    fn names_typed_one_by_one() {
+        use super::{Mode, RenameError, RenameItem, RenameSpec, compute};
+        let items = [RenameItem::new("a.jpg", false, 0), RenameItem::new("b.jpg", false, 0), RenameItem::new("v1.2", true, 0)];
+        let run = |names: [Option<&str>; 3], include_ext: bool| {
+            let mut spec = RenameSpec::new(Mode::Names(names.iter().map(|n| n.map(str::to_string)).collect()));
+            spec.include_ext = include_ext;
+            spec.existing = vec!["Taken.jpg".into()];
+            compute(&items, &spec)
+        };
+        assert_eq!(run([Some("beach"), None, Some("v1.3")], false), [Ok("beach.jpg".into()), Ok("b.jpg".into()), Ok("v1.3".into())]);
+        assert_eq!(run([Some("beach.png"), None, None], true)[0], Ok("beach.png".into()));
+        assert_eq!(run([Some("b"), Some("a"), None], false), [Ok("b.jpg".into()), Ok("a.jpg".into()), Ok("v1.2".into())], "two names can be swapped");
+        assert_eq!(run([Some("b"), None, None], false)[0], Err(RenameError::Duplicate));
+        assert_eq!(run([Some("taken"), Some("x/y"), None], false)[..2], [Err(RenameError::Exists), Err(RenameError::InvalidChars)]);
+        assert_eq!(run([Some(""), None, None], true)[0], Err(RenameError::Empty));
+    }
+
     #[test]
     fn f2_numbers_the_whole_folder_name_even_when_it_contains_a_dot() {
         let explorer = |n: u32| format!(" ({n})");
@@ -584,6 +642,15 @@ mod tests {
         // the number written another way stays before the extension, and a taken name is still skipped (issue 5754)
         let low_line = |n: u32| format!("_{n:02}");
         assert_eq!(super::number_same_names(&with_ext, |_| false, low_line, |n| n == "photo_01.jpg").unwrap(), ["photo_02.jpg", "photo_03.jpg"]);
+        // a name at the limit is shortened so the number fits, for a file and for a folder
+        for (long, folder) in [(format!("{}.txt", "a".repeat(251)), false), ("a".repeat(255), true), (format!("{}.txt", "\u{1f600}".repeat(125)), false)] {
+            let numbered = super::number_same_names(&vec![long; 2], |_| folder, explorer, |_| false).unwrap();
+            assert!(numbered.iter().all(|n| super::validate(n).is_ok()), "{numbered:?}");
+            assert!(numbered[0].contains(" (1)") && numbered[1].contains(" (2)"), "{numbered:?}");
+        }
+        // an extension that leaves no room for the number has no numbered name
+        let long_ext = format!("a.{}", "b".repeat(252));
+        assert_eq!(super::number_same_names(&vec![long_ext; 2], |_| false, explorer, |_| false), None);
     }
 
     /// Issue 370's own examples, and the rest of the characters.
@@ -851,7 +918,7 @@ mod tests {
     /// the way archive extraction already treats them; near names stay allowed.
     #[test]
     fn reserved_device_names_beyond_the_usual_list_are_refused() {
-        for name in ["CONIN$", "conout$.txt", "COM¹", "lpt².log", "COM³.txt", "LPT¹"] {
+        for name in ["CONIN$", "conout$.txt", "COM0", "lpt0.txt", "COM¹", "lpt².log", "COM³.txt", "LPT¹"] {
             assert_eq!(validate(name), Err(RenameError::Reserved), "{name}");
         }
         for name in ["COM10", "CONSOLE", "COM¹0"] {
@@ -896,6 +963,22 @@ mod tests {
         let want: HashSet<String> = ["b", "c", "y", "same"].iter().map(|s| s.to_string()).collect();
         assert_eq!(fs, want);
         assert_eq!(plan(&[("a.txt".into(), "A.txt".into())], |i| format!("~t{i}")), vec![st("a.txt", "A.txt")]);
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_first_free_number() {
+        let taken = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+        assert_eq!(free_name("a.txt", false, taken(&["a.txt"])).as_deref(), Some("a (2).txt"));
+        assert_eq!(free_name("a.txt", false, taken(&["a.txt", "a (2).txt", "a (3).txt"])).as_deref(), Some("a (4).txt"));
+        assert_eq!(free_name("v1.2", true, taken(&["v1.2"])).as_deref(), Some("v1.2 (2)"), "a folder's dot is not an extension");
+        assert_eq!(free_name(".gitignore", false, taken(&[])).as_deref(), Some(".gitignore (2)"));
+        assert_eq!(free_name("a.txt", false, |_| true), None);
+        for long in [format!("{}.txt", "a".repeat(251)), format!("{}.txt", "😀".repeat(125))] {
+            let free = free_name(&long, false, |_| false).unwrap();
+            assert!(free.ends_with(" (2).txt") && validate(&free).is_ok(), "{free}");
+        }
+        // an extension that leaves no room for the number has no free name
+        assert_eq!(free_name(&format!("a.{}", "b".repeat(252)), false, |_| false), None);
     }
 
     #[test]

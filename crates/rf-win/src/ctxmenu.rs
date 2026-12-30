@@ -96,6 +96,7 @@ impl Drop for Pidl {
 }
 
 pub(crate) fn parse(path: &Path) -> anyhow::Result<Pidl> {
+    crate::fileops::refuse_look_alike(path)?;
     let w = crate::wide::shell_name(path);
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
     match unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None) } {
@@ -977,7 +978,8 @@ pub fn invoke(owner: HWND, session: u64, id: u32, screen: (i32, i32)) -> anyhow:
     let Some(s) = take_session(session) else {
         anyhow::bail!("menu session expired");
     };
-    let r = invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen, false);
+    // (a row of New in the app's own menu, "Word document": the caller opens the new file's rename box, as for a text file, issue 7966)
+    let r = invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen, false, true);
     drop(s);
     crate::extpin::pin_loaded();
     r
@@ -986,6 +988,19 @@ pub fn invoke(owner: HWND, session: u64, id: u32, screen: (i32, i32)) -> anyhow:
 /// Drops the live session `session` (menu closed without choosing a shell command).
 pub fn release(session: u64) {
     drop(take_session(session));
+}
+
+/// Whether a verb starts something Windows asks permission for (UAC): "Run as administrator" and the installers' own rows. Pure.
+fn asks_permission(verb: &str) -> bool {
+    ["runas", "runasuser", "install", "repair", "uninstall"].iter().any(|v| v.eq_ignore_ascii_case(verb.trim()))
+}
+
+/// The window a command is run in the name of. `owner` is the shell thread's hidden window, and a permission question asked for a
+/// window that is not in front opens minimized (see `shell::asking_window`; Discord, 1.3.5-beta.3: "Run as administrator" from a
+/// folder), so those commands name the window in front.
+fn asker(owner: HWND, verb: &str) -> HWND {
+    let front = if asks_permission(verb) { crate::shell::asking_window() } else { HWND::default() };
+    if front.is_invalid() { owner } else { front }
 }
 
 /// Invokes a canonical verb ("properties", "Windows.ModernShare", "openas"…) on `target`
@@ -1004,7 +1019,7 @@ pub fn invoke_verb(owner: HWND, target: &ShellTarget, verb: &str, screen: (i32, 
         let info = CMINVOKECOMMANDINFOEX {
             cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
             fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
-            hwnd: owner,
+            hwnd: asker(owner, verb),
             lpDirectory: dir_a.as_ref().map_or(PCSTR::null(), |d| PCSTR(d.as_ptr() as *const u8)),
             lpDirectoryW: dir_w.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             lpVerb: PCSTR(verb_a.as_ptr() as *const u8),
@@ -1058,7 +1073,7 @@ fn invoke_default_on(owner: HWND, cm: &IContextMenu, dir: Option<&Path>) -> anyh
         let r = if id == u32::MAX || id == 0 {
             Err(anyhow::anyhow!("the shell menu has no default command"))
         } else {
-            invoke_offset(owner, cm, dir, &[], id - 1, (0, 0), false).map(|_| ())
+            invoke_offset(owner, cm, dir, &[], id - 1, (0, 0), false, false).map(|_| ())
         };
         let _ = DestroyMenu(hmenu);
         crate::extpin::pin_loaded();
@@ -1135,11 +1150,11 @@ fn new_folder_is_ours(verb: &str, items: &[PathBuf], own_rows: bool) -> bool {
 }
 
 /// The extension of the file a command makes when it is an item of the shell's New menu that makes a file, chosen in a folder's menu
-/// that the app added its own rows to (as [`new_folder_is_ours`]). Windows gives those items the extension as their verb (".txt",
+/// whose caller wants to know the new file (`tell`): the app's own menu, or Windows' with the app's rows added to it. Windows gives those items the extension as their verb (".txt",
 /// ".docx"; the folder and the shortcut wizard are "NewFolder" and "NewLink"; measured on Windows 11 26300).
-fn new_file_ext<'a>(verb: &'a str, items: &[PathBuf], own_rows: bool) -> Option<&'a str> {
+fn new_file_ext<'a>(verb: &'a str, items: &[PathBuf], tell: bool) -> Option<&'a str> {
     let ext = verb.strip_prefix('.')?;
-    (own_rows && items.is_empty() && !ext.is_empty() && !ext.contains(['.', '/', '\\'])).then_some(ext)
+    (tell && items.is_empty() && !ext.is_empty() && !ext.contains(['.', '/', '\\'])).then_some(ext)
 }
 
 /// The names of the files in `dir` that end in `.ext`, in any letter case (none when the folder cannot be read).
@@ -1167,7 +1182,7 @@ fn wallpaper_is_ours<'a>(verb: &str, items: &'a [PathBuf]) -> Option<&'a Path> {
     }
 }
 
-fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
+fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool, tell_new_file: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
         return Ok(MenuOutcome::Rename);
@@ -1197,7 +1212,7 @@ fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[Pa
         lpDirectoryW: dir_w.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
         cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
         fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
-        hwnd: owner,
+        hwnd: asker(owner, &verb),
         lpVerb: PCSTR(offset as usize as *const u8),
         lpVerbW: PCWSTR(offset as usize as *const u16),
         nShow: SW_SHOWNORMAL.0,
@@ -1206,7 +1221,7 @@ fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[Pa
     };
     // A New item that makes a file: the names before the command, to find the file it makes. Windows makes it before InvokeCommand
     // returns (measured), and names it in the user's language ("New Text Document.txt", "... (2).txt"), so it is found, not guessed.
-    let new_file = dir.zip(new_file_ext(&verb, items, own_rows)).map(|(d, ext)| (d, ext.to_owned(), names_with_ext(d, ext)));
+    let new_file = dir.zip(new_file_ext(&verb, items, tell_new_file)).map(|(d, ext)| (d, ext.to_owned(), names_with_ext(d, ext)));
     unsafe { cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) }?;
     if let Some((d, ext, before)) = new_file
         && let Some(name) = made_file(&before, names_with_ext(d, &ext))
@@ -1233,7 +1248,7 @@ pub fn parse_label(raw: &str) -> (String, Option<String>, Option<char>) {
                 out.push('&');
             } else if mnemonic.is_none()
                 && let Some(&next) = chars.peek()
-                && next.is_alphanumeric()
+                && (next.is_alphanumeric() || next.is_ascii_punctuation())
             {
                 mnemonic = next.to_lowercase().next();
             }
@@ -1605,7 +1620,7 @@ fn run_menu(
         } else if id >= EXTRA_BASE {
             Ok(MenuOutcome::Custom(id - EXTRA_BASE))
         } else {
-            invoke_offset(owner, cm, dir, items, id - 1, (x, y), !extra.is_empty())
+            invoke_offset(owner, cm, dir, items, id - 1, (x, y), !extra.is_empty(), !extra.is_empty())
         };
         let _ = DestroyMenu(hmenu);
         // (submenus filled while it was open and the command itself may have loaded more)
@@ -1780,6 +1795,12 @@ mod tests {
 
     /// Issue 2544: the shell's New > Folder is the app's only in a folder's menu (no items) where the app has rows of its own.
     #[test]
+    fn only_the_commands_windows_asks_about_name_the_window_in_front() {
+        assert!(["runas", "RunAs", "runasuser", "install", "repair", "uninstall"].iter().all(|v| asks_permission(v)));
+        assert!(["", "open", "properties", "paste", "print", "Windows.ModernShare"].iter().all(|v| !asks_permission(v)));
+    }
+
+    #[test]
     fn the_shells_new_folder_is_ours_only_in_a_folders_own_menu() {
         let none: [std::path::PathBuf; 0] = [];
         assert!(super::new_folder_is_ours("NewFolder", &none, true));
@@ -1900,6 +1921,8 @@ mod tests {
         assert_eq!(parse_label("Save && Close"), ("Save & Close".to_string(), None, None));
         assert_eq!(parse_label("Rock & Roll"), ("Rock  Roll".to_string(), None, None));
         assert_eq!(parse_label("Trailing&"), ("Trailing".to_string(), None, None));
+        // Punctuation can be an access key too. Issue 7219 is the backtick.
+        assert_eq!(parse_label("Tool(&`)"), ("Tool(`)".to_string(), None, Some('`')));
     }
 
     #[test]
@@ -2801,7 +2824,7 @@ mod background_cascading_menus {
                         }
                     }
                     let out = match txt {
-                        Some(id) => Some(super::invoke_offset(owner, &cm, Some(&dir), &[], id - 1, (0, 0), true)?),
+                        Some(id) => Some(super::invoke_offset(owner, &cm, Some(&dir), &[], id - 1, (0, 0), false, true)?),
                         None => None,
                     };
                     let _ = DestroyMenu(hmenu);

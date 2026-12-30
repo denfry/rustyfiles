@@ -19,7 +19,7 @@
 //! was not read to its end (the source failed, the user cancelled) is removed, not left half written. One item that cannot be
 //! read does not stop the others: the result says how many failed and why the first did.
 //!
-//! THREAD. [`paste_clipboard`] wants a thread of its own: it starts OLE there, asks for the clipboard's data object and reads. The
+//! THREAD. [`paste_clipboard_with`] wants a thread of its own: it starts OLE there, asks for the clipboard's data object and reads. The
 //! reads run in the SOURCE program and take as long as its fetching takes.
 //!
 //! A STRUCTURED STORAGE (`TYMED_ISTORAGE`) is written too: Outlook hands a mail it drags out as one, and Explorer saves it as the
@@ -455,6 +455,7 @@ pub fn write_all(data: &IDataObject, dest: &Path, progress: &mut dyn FnMut(Progr
 
 /// [`write_all`] with what to do about names that are there already.
 pub fn write_all_with(data: &IDataObject, dest: &Path, clash: Clash, progress: &mut dyn FnMut(Progress), cancel: &AtomicBool) -> anyhow::Result<Pasted> {
+    crate::fileops::refuse_look_alike(dest)?;
     let (_, contents) = formats();
     let items = listed_result(data)?;
     let (planned, arrived) = plan_with(&items, dest, &|p| p.symlink_metadata().is_ok(), clash);
@@ -543,7 +544,7 @@ fn part_path(path: &Path) -> PathBuf {
 }
 
 /// The top-level names of the clipboard's virtual files that are already in `dest` (what to ask about before a paste). Same thread
-/// rules as [`paste_clipboard`].
+/// rules as [`paste_clipboard_with`].
 pub fn clipboard_clashes(dest: &Path) -> anyhow::Result<Vec<String>> {
     struct Ole(bool);
     impl Drop for Ole {
@@ -557,12 +558,6 @@ pub fn clipboard_clashes(dest: &Path) -> anyhow::Result<Vec<String>> {
     let data = unsafe { OleGetClipboard() }.context("the clipboard's data object")?;
     let items = listed(&data).unwrap_or_default();
     Ok(clashes(&items, dest, &|p| p.symlink_metadata().is_ok()))
-}
-
-/// Pastes the clipboard's virtual files under `dest`. On a thread of the caller's that is an STA or has no COM yet (see the module
-/// docs); it blocks while the source fetches.
-pub fn paste_clipboard(dest: &Path, progress: &mut dyn FnMut(Progress), cancel: &AtomicBool) -> anyhow::Result<Pasted> {
-    paste_clipboard_with(dest, Clash::KeepBoth, progress, cancel)
 }
 
 /// Size of each chunk read from a virtual `IStream` (256 KiB gives responsive progress and keeps channel buffering small).
@@ -765,6 +760,7 @@ fn paste_from_sta_source<F>(
 where
     F: FnOnce() -> anyhow::Result<IDataObject> + Send + 'static,
 {
+    crate::fileops::refuse_look_alike(dest)?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<StreamEvent>(STREAM_QUEUE);
     let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_QUEUE + 1);
     let stop = std::sync::Arc::new(AtomicBool::new(false));
@@ -940,7 +936,8 @@ where
     Ok(out)
 }
 
-/// [`paste_clipboard`] with what to do about names that are there already.
+/// Pastes the clipboard's virtual files under `dest`; `clash`: what to do about names that are there already. On a thread of the
+/// caller's that is an STA or has no COM yet (see the module docs); it blocks while the source fetches.
 pub fn paste_clipboard_with(dest: &Path, clash: Clash, progress: &mut dyn FnMut(Progress), cancel: &AtomicBool) -> anyhow::Result<Pasted> {
     paste_from_sta_source(dest, clash, progress, cancel, || {
         unsafe { OleGetClipboard() }.context("the clipboard's data object")
@@ -1386,7 +1383,7 @@ mod tests {
         assert_eq!(rel("NUL").as_deref(), Some("_NUL"));
         assert_eq!(rel("con.txt").as_deref(), Some("_con.txt"));
         assert_eq!(rel(r"x\COM1").as_deref(), Some(r"x\_COM1"));
-        assert_eq!(rel("COM0").as_deref(), Some("COM0"));
+        assert_eq!(rel("COM0").as_deref(), Some("_COM0"));
         assert_eq!(rel("console.txt").as_deref(), Some("console.txt"));
         // nothing usable
         for none in ["", ".", r"\", "...", "  ", r".\."] {

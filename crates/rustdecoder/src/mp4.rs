@@ -18,7 +18,7 @@ use std::io::{Read, Seek, SeekFrom};
 use crate::{Error, Result};
 
 /// `moov` larger than this is refused (a two-hour film's is a few MB).
-const MOOV_MAX: u64 = 256 << 20;
+pub(crate) const MOOV_MAX: u64 = 256 << 20;
 /// Samples per track at most (a day of 240 fps video is 21 million).
 const SAMPLES_MAX: usize = 50_000_000;
 
@@ -151,6 +151,10 @@ pub const BLURAY_PCM: [u8; 4] = *b"bdpc";
 /// 8-bit PCM is signed.
 pub const PCM_U8: [u8; 4] = *b"raw ";
 
+/// The fourccs of PCM tracks whose bytes are G.711 samples, as QuickTime names them: A-law and µ-law. Each byte is one sample of 16 bits.
+pub const A_LAW: [u8; 4] = *b"alaw";
+pub const MU_LAW: [u8; 4] = *b"ulaw";
+
 impl Codec {
     /// A short name for audio codecs, `"other"` for the rest.
     pub fn audio_name(&self) -> &'static str {
@@ -248,6 +252,8 @@ pub enum Storage {
     /// One byte range holding Annex B NAL units (AVI): read as is, then turned into the length
     /// prefixed form.
     AnnexB(std::sync::Arc<AnnexB>),
+    /// One byte range that lacks the bytes every sample starts with, which the file has only once (Matroska's "header stripping").
+    Prefixed(std::sync::Arc<[u8]>),
 }
 
 /// AVI chunks of H.264 / HEVC in Annex B form.
@@ -292,7 +298,7 @@ impl Track {
     pub fn read_sample<R: Read + Seek>(&self, r: &mut R, i: usize, buf: &mut Vec<u8>) -> Result<()> {
         let s = self.samples.get(i).ok_or(Error::Invalid("sample index"))?;
         match &self.storage {
-            Storage::Plain => {}
+            Storage::Plain | Storage::Prefixed(_) => {}
             Storage::Ts(l) => return l.read(r, s, i, buf),
             Storage::AnnexB(a) => {
                 let size = *a.raw.get(i).ok_or(Error::Invalid("sample index"))?;
@@ -305,11 +311,14 @@ impl Track {
                 return Ok(());
             }
         }
-        in_file(r, s.offset, s.size)?;
+        let start: &[u8] = if let Storage::Prefixed(p) = &self.storage { p } else { &[] };
+        let stored = s.size.checked_sub(start.len() as u32).ok_or(Error::Invalid("sample size"))?;
+        in_file(r, s.offset, stored)?;
         buf.clear();
+        buf.extend_from_slice(start);
         buf.resize(s.size as usize, 0);
         r.seek(SeekFrom::Start(s.offset))?;
-        r.read_exact(buf)?;
+        r.read_exact(&mut buf[start.len()..])?;
         match self.codec {
             // MXF keeps H.264 and HEVC as Annex B: the decoders read length-prefixed units
             Codec::H264 { .. } | Codec::Hevc { .. } if crate::annexb::is_annexb(buf) => {
@@ -319,6 +328,11 @@ impl Track {
             Codec::Pcm { bits, .. } if self.fourcc == AES3 => {
                 let raw = std::mem::take(buf);
                 crate::mxf::aes3_to_pcm(&raw, self.channels as usize, bits, buf);
+            }
+            // Matroska leaves out the size and the name in front of a ProRes picture, which the decoder looks for
+            Codec::Other if crate::prores::is_prores_fourcc(&self.fourcc) && buf.get(4..8) != Some(b"icpf") => {
+                let size = (buf.len() as u32).saturating_add(8);
+                buf.splice(0..0, size.to_be_bytes().into_iter().chain(*b"icpf"));
             }
             _ => {}
         }
@@ -632,7 +646,7 @@ impl<'a> Cur<'a> {
 }
 
 /// The child boxes of a box's payload, as (type, payload).
-fn children(b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
+pub(crate) fn children(b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     let mut out = Vec::new();
     let mut c = Cur::new(b);
     while c.left() >= 8 {
@@ -651,7 +665,7 @@ fn children(b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     Ok(out)
 }
 
-fn child<'a>(boxes: &[([u8; 4], &'a [u8])], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn child<'a>(boxes: &[([u8; 4], &'a [u8])], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes.iter().find(|(k, _)| k == kind).map(|(_, b)| *b)
 }
 
@@ -825,7 +839,10 @@ fn parse_trak(b: &[u8], movie_timescale: u32, fragmented: bool) -> Result<(Track
     if let Some(stsd) = child(&stbl, b"stsd") {
         parse_stsd(stsd, &mut t)?;
     }
-    let table = if kind == Kind::Audio && matches!(t.codec, Codec::Pcm { .. }) { pcm_chunks(&stbl) } else { samples(&stbl) };
+    let table = match t.codec {
+        Codec::Pcm { bits, .. } if kind == Kind::Audio => pcm_chunks(&stbl, t.channels as u64 * bits.div_ceil(8) as u64),
+        _ => samples(&stbl),
+    };
     t.samples = match table {
         Ok(s) => s,
         // a fragmented file may leave the tables out altogether
@@ -954,6 +971,7 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
                 b"twos" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: true },
                 b"sowt" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: false },
                 &PCM_U8 if bits == 8 => Codec::Pcm { bits: 8, float: false, big_endian: false },
+                &A_LAW | &MU_LAW => Codec::Pcm { bits: 8, float: false, big_endian: false },
                 b"in24" => Codec::Pcm { bits: 24, float: false, big_endian: !little_endian(&kids) },
                 b"in32" => Codec::Pcm { bits: 32, float: false, big_endian: !little_endian(&kids) },
                 b"fl32" => Codec::Pcm { bits: 32, float: true, big_endian: !little_endian(&kids) },
@@ -1047,8 +1065,9 @@ fn esds(kids: &[([u8; 4], &[u8])]) -> Option<(u8, Option<Vec<u8>>)> {
 // ------------------------------------------------------------------ sample tables
 
 /// Uncompressed audio lists every sample (one per channel group: 48 000 a second), so its
-/// samples are taken a chunk at a time instead: one entry per chunk, its size the chunk's bytes.
-fn pcm_chunks(stbl: &[([u8; 4], &[u8])]) -> Result<Vec<Sample>> {
+/// samples are taken a chunk at a time instead: one entry per chunk, its size the chunk's bytes. `frame` is the size of one
+/// sample of every channel, as the sample description has it.
+fn pcm_chunks(stbl: &[([u8; 4], &[u8])], frame: u64) -> Result<Vec<Sample>> {
     let Some(stsz) = child(stbl, b"stsz") else { return samples(stbl) };
     let mut c = Cur::new(stsz);
     c.full()?;
@@ -1057,6 +1076,8 @@ fn pcm_chunks(stbl: &[([u8; 4], &[u8])]) -> Result<Vec<Sample>> {
     if size == 0 {
         return samples(stbl);
     }
+    // (QuickTime writes 1 there for any format and leaves the real size to the sample description)
+    let size = if size == 1 { frame.max(1) } else { size };
     // decode times as runs (count, delta), walked alongside the chunks
     let mut stts = Vec::new();
     if let Some(b) = child(stbl, b"stts") {
