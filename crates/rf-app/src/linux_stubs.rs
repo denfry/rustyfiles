@@ -186,9 +186,29 @@ pub mod snip {
     use gpui::*;
     pub fn active(_cx: &App) -> bool { false }
     pub fn going_on(_cx: &App) -> bool { false }
-    pub fn start(_cx: &mut App) {}
-    pub fn is_arg(_arg: Option<&str>) -> bool { false }
-    pub fn hand_over() -> bool { false }
+    pub fn start(cx: &mut App) {
+        if cx.global::<crate::settings::Settings>().hypersnip_snip {
+            crate::addons_page::start_hypersnip("--snip", cx);
+        }
+    }
+
+    pub fn is_arg(arg: Option<&str>) -> bool { arg == Some("--snip") }
+
+    // Before the first window, let the installed copy handle its own hotkey and any resident process (issue 6357).
+    pub fn hand_over() -> bool {
+        use std::os::unix::process::CommandExt;
+        let settings = crate::settings::Settings::load_readonly().unwrap_or_default();
+        if settings.hypersnip_snip && let Some(exe) = crate::addons::program("hypersnip") {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args(crate::addons_page::appearance_args(&settings)).arg("--snip");
+            if let Some(look) = crate::addon_look::path() {
+                cmd.env("RUSTYFILES_LOOK", look);
+            }
+            let error = cmd.exec();
+            eprintln!("hypersnip could not start: {error}");
+        }
+        true
+    }
     pub fn run_standalone(cx: &mut App) { cx.quit(); }
     pub fn settings_cards(_p: &crate::theme::Palette, _s: &crate::settings::Settings) -> Vec<AnyElement> { Vec::new() }
 }

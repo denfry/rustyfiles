@@ -601,6 +601,7 @@ fn details_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("hyperdrive, rclone kullanır. Bulut klasörlerini sekmelerde açabilir, aktarımları Durum Merkezi'nde izleyebilirsiniz. hyperdrive'ı kaldırsanız da hesaplarınız rclone yapılandırmasında kalır.")),
         "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
+        "hypersnip" if cfg!(target_os = "linux") => Some(t!("Ekranın bir bölümünü seçebilir, üzerine ok veya yazı ekleyebilir ve kısa GIF'ler kaydedebilirsiniz. Metni tanımak için Tesseract gerekir.")),
         "hypertask" if cfg!(target_os = "linux") => Some(t!("Çalışan işlemleri, hizmetleri ve ağ bağlantılarını listeler. İşlemci, bellek, disk ve ağ kullanımını gösterir.")),
         "hypertask" => Some(t!("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.")),
         "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
@@ -621,6 +622,7 @@ fn usage_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("Kurulumdan sonra aşağıdaki “hyperdrive hesaplarını göster” seçeneğini açın. Bir hesap ekleyip kenar çubuğundan seçin.")),
         "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
+        "hypersnip" if cfg!(target_os = "linux") => Some(t!("Ekran alıntısı al'a basıp bölgeyi sürükleyerek seçin. Kopyalamak için Enter'a basın. Wayland'da masaüstünüz ekranı paylaşmak için izin isteyebilir.")),
         "hypertask" if cfg!(target_os = "linux") => Some(t!("Aç düğmesiyle başlatın. GNOME kullanıyorsanız HyperTask penceresindeki klavye simgesinden bir kısayol atayabilirsiniz.")),
         "hypertask" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.")),
         "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
@@ -774,9 +776,16 @@ pub(crate) fn install_blocking(info: &AddonInfo, update_only: bool, progress: &d
     if r.is_ok()
         && info.id == "hypersnip"
         && let Some(exe) = addons::program(&info.id)
-        && let Err(e) = std::process::Command::new(&exe).arg("--resident").spawn()
     {
-        log::warn!("add-on: the updated hypersnip did not start: {e}");
+        match std::process::Command::new(&exe).arg("--resident").spawn() {
+            #[cfg(target_os = "linux")]
+            Ok(mut child) => {
+                std::thread::spawn(move || { let _ = child.wait(); });
+            }
+            #[cfg(not(target_os = "linux"))]
+            Ok(_) => {}
+            Err(e) => log::warn!("add-on: the updated hypersnip did not start: {e}"),
+        }
     }
     r
 }
@@ -957,6 +966,8 @@ fn remove(id: String, cx: &mut App) {
         .and_then(|m| m.addons.iter().find(|a| a.id == id))
         .and_then(|a| a.uninstall.clone())
         .filter(|a| a.starts_with("--") && !a.contains(char::is_whitespace));
+    #[cfg(target_os = "linux")]
+    let undo = undo.or_else(|| (id == "hypersnip").then(|| "--uninstall".into()));
     let task = cx.background_spawn({
         let id = id.clone();
         async move {
@@ -1020,6 +1031,26 @@ fn remove(id: String, cx: &mut App) {
     .detach();
 }
 
+pub(crate) fn appearance_args(s: &crate::settings::Settings) -> Vec<std::ffi::OsString> {
+    let theme = match s.theme {
+        crate::settings::ThemePref::System => "system",
+        crate::settings::ThemePref::Light => "light",
+        crate::settings::ThemePref::Dark => "dark",
+        crate::settings::ThemePref::Black => "black",
+    };
+    vec!["--theme".into(), theme.into(), "--lang".into(), s.language.code().into()]
+}
+
+pub(crate) fn start_hypersnip(arg: &'static str, cx: &mut App) {
+    let program = cx.background_spawn(async { addons::program("hypersnip") });
+    cx.spawn(async move |cx| {
+        if let Some(exe) = program.await {
+            let _ = cx.update(|cx| start_program(exe, Some(arg), cx));
+        }
+    })
+    .detach();
+}
+
 /// Starts an add-on's program with rustyfiles' theme and language (it takes them for its first frame: HyperTask's README) and
 /// `extra`, off the interface thread.
 pub(crate) fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
@@ -1029,13 +1060,7 @@ pub(crate) fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>
 /// An add-on's program with rustyfiles' theme, language and look, and `extra` arguments after them.
 pub(crate) fn start_program_with(exe: std::path::PathBuf, extra: Vec<impl Into<std::ffi::OsString>>, cx: &mut App) {
     let s = cx.global::<crate::settings::Settings>();
-    let theme = match s.theme {
-        crate::settings::ThemePref::System => "system",
-        crate::settings::ThemePref::Light => "light",
-        crate::settings::ThemePref::Dark => "dark",
-        crate::settings::ThemePref::Black => "black",
-    };
-    let mut args: Vec<std::ffi::OsString> = vec!["--theme".into(), theme.into(), "--lang".into(), s.language.code().into()];
+    let mut args = appearance_args(s);
     args.extend(extra.into_iter().map(Into::into));
     // where the whole look is, kept up to date while it runs (docs/addons.md)
     crate::addon_look::refresh(cx);
@@ -1513,6 +1538,9 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
                 p,
                 L::Scissors,
                 t!("Ekran alıntısını hypersnip alsın"),
+                #[cfg(target_os = "linux")]
+                Some(t!("rustyfiles --snip komutu hypersnip'i açar. Klavye kısayolunu hypersnip'in kendi ayarlarından seçebilirsiniz.")),
+                #[cfg(not(target_os = "linux"))]
                 Some(t!("Kontrol merkezindeki Ekran alıntısı düğmesi, rustyfiles --snip ve rustyfiles Explorer'ın yerine çalışırken Win+Shift+S, rustyfiles'ın kendi alıntısı yerine hypersnip'i açar. Explorer çalışırken Win+Shift+S Windows'undur; hypersnip'in kendi ayarlarından başka bir kısayol seçebilirsiniz.")),
                 crate::settings_view::switch("addon-hypersnip-snip", p, snip, move |_, cx| crate::settings::update(cx, |s| s.hypersnip_snip = !snip)),
             ));
@@ -1532,9 +1560,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
                 t!("hypersnip'in kendi ayarları"),
                 Some(t!("Kısayol tuşu, kayıt klasörü ve hypersnip'in diğer ayarları kendi penceresindedir.")),
                 button("addon-hypersnip-own-settings", p, t!("Aç"), |_, cx| {
-                    if let Some(exe) = addons::program("hypersnip") {
-                        start_program(exe, Some("--settings"), cx);
-                    }
+                    start_hypersnip("--settings", cx);
                 }),
             ));
         }
