@@ -923,6 +923,7 @@ pub const EN: &[(&str, &str)] = &[
     ("İndirme yöneticisi: bir dosyayı birçok bağlantıyla birden indirir, duraklatılıp kaldığı yerden sürdürülür; torrent ve magnet bağlantılarını da indirir", "Download manager: fetches a file over many connections at once, can be paused and resumed where it stopped, and downloads torrents and magnet links too"),
     ("Yeni sürüm:", "New version:"),
     ("Bu işlemci için henüz bir sürümü yok.", "There is no build for this processor yet."),
+    ("Bu eklentinin henüz bir Linux sürümü yok.", "This add-on has no Linux build yet."),
     ("İndiriliyor", "Downloading"),
     ("Güncelle", "Update"),
     ("Kur", "Install"),
