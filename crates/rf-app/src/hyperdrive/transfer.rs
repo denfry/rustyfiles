@@ -7,7 +7,9 @@ use rf_win::fastcopy::{Conflict, Resolve};
 use rf_win::fileops::{Tracker, Transfer};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
+use std::path::Prefix;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
@@ -41,8 +43,11 @@ impl Endpoint {
         // Reject shell names, drive-relative paths and device namespaces. A
         // local fs must never be interpreted as another rclone backend.
         let mut parts = path.components();
-        if !path.is_absolute() || !matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::UNC(_, _)))
-            || path.to_str().is_none() || parts.any(|part| match part {
+        #[cfg(windows)]
+        let rooted = matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::UNC(_, _)));
+        #[cfg(target_os = "linux")]
+        let rooted = matches!(parts.next(), Some(Component::RootDir));
+        if !path.is_absolute() || !rooted || path.to_str().is_none() || parts.any(|part| match part {
                 Component::Normal(n) => !n.to_str().is_some_and(rf_win::sftp::local_name_ok),
                 Component::RootDir => false,
                 _ => true,
@@ -260,10 +265,16 @@ struct Info {
 }
 
 fn local_info(meta: std::fs::Metadata) -> Result<Info> {
-    use std::os::windows::fs::MetadataExt;
+    #[cfg(windows)]
+    let link = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(target_os = "linux")]
+    let link = meta.is_symlink();
     // rclone can skip junctions. A successful move must not quietly leave
     // part of the selection behind or follow a link outside it.
-    if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
+    if link || !(meta.is_dir() || meta.is_file()) {
         return Err(unsafe_path());
     }
     Ok(Info { dir: meta.is_dir(), size: meta.is_file().then_some(meta.len()), time: meta.modified().ok() })
@@ -282,7 +293,7 @@ fn stat(reply: &Value) -> Result<Option<Info>> {
 
 // A folder job enumerates its own contents. Check the whole tree first,
 // including names that a Windows destination would fold onto one another.
-fn tree_size(reply: &Value, windows: bool) -> Result<Option<u64>> {
+fn tree_size(reply: &Value, local: bool) -> Result<Option<u64>> {
     let invalid = || message(CloudError::InvalidReply);
     if reply.get("error").is_some() { return Err(invalid()); }
     let list = reply.get("list").ok_or_else(invalid)?;
@@ -291,7 +302,7 @@ fn tree_size(reply: &Value, windows: bool) -> Result<Option<u64>> {
     let mut bytes = Some(0u64);
     for entry in list.as_array().ok_or_else(invalid)? {
         let path = entry["Path"].as_str().ok_or_else(invalid)?;
-        if !path.split('/').all(|n| valid_leaf(n) && (!windows || rf_win::sftp::local_name_ok(n)))
+        if !path.split('/').all(|n| valid_leaf(n) && (!local || rf_win::sftp::local_name_ok(n)))
             || entry["Name"].as_str() != path.rsplit('/').next()
             || !seen.insert(path.to_uppercase())
         {
@@ -545,6 +556,10 @@ pub(crate) fn run(
 mod tests {
     use super::*;
 
+    fn here(path: &str) -> PathBuf {
+        if cfg!(windows) { Path::new(r"C:\").join(path) } else { Path::new("/").join(path) }
+    }
+
     fn endpoint(path: &str) -> Endpoint {
         Endpoint::parse(Path::new(path)).unwrap()
     }
@@ -552,12 +567,12 @@ mod tests {
     #[test]
     fn files_use_relative_names_and_folder_jobs_include_the_leaf() {
         let mut job = Job {
-            src: endpoint(r"C:\Trips\İzmir.jpg"), dst: endpoint("rclone:home:Photos/İzmir.jpg"),
+            src: Endpoint::parse(&here("Trips").join("İzmir.jpg")).unwrap(), dst: endpoint("rclone:home:Photos/İzmir.jpg"),
             kind: Transfer::Copy, dir: false, size: Some(12), replace: false,
         };
         let (method, args, _) = Request::Submit(&job).parts();
         assert_eq!(method, "operations/copyfile");
-        assert_eq!(args, json!({"srcFs":r"C:\Trips", "srcRemote":"İzmir.jpg", "dstFs":"home:", "dstRemote":"Photos/İzmir.jpg",
+        assert_eq!(args, json!({"srcFs":here("Trips"), "srcRemote":"İzmir.jpg", "dstFs":"home:", "dstRemote":"Photos/İzmir.jpg",
             "_async":true, "_config":{"IgnoreTimes":true, "Immutable":true}}));
         std::mem::swap(&mut job.src, &mut job.dst);
         job.kind = Transfer::Move;
@@ -596,19 +611,25 @@ mod tests {
         assert!(src.contains(&endpoint("rclone:work:may/1")));
         assert!(!src.contains(&endpoint("rclone:work:maybe")));
         assert!(!src.contains(&endpoint("rclone:home:May")));
-        for bad in ["..", "a/b", "NUL.txt", "a:b", "a.", "x\\y", ""] {
-            assert!(endpoint(r"C:\here").child(bad).is_err());
+        let local = Endpoint::parse(&here("here")).unwrap();
+        for bad in ["..", "a/b", "x\\y", ".", "", "a\nb"] {
+            assert!(local.child(bad).is_err());
         }
+        for name in ["NUL.txt", "a:b", "a."] {
+            assert_eq!(local.child(name).is_ok(), cfg!(target_os = "linux"));
+        }
+        assert!(Endpoint::parse(&here("up").join("..").join("down")).is_err());
     }
 
     #[test]
     fn concurrent_copies_can_read_the_same_file_but_not_move_it_or_share_a_destination() {
-        let active = |src, dst, moving| Active { src: Active::key(&endpoint(src)), dst: Active::key(&endpoint(dst)), moving };
-        let first = active("rclone:work:May", r"C:\Photos\May", false);
-        assert!(!first.overlaps(&active("rclone:work:May", r"C:\Photos\May2", false)));
-        assert!(first.overlaps(&active("rclone:work:May/1.jpg", r"D:\1.jpg", true)));
-        assert!(first.overlaps(&active("rclone:home:May", r"C:\photos\may", false)));
-        assert!(first.overlaps(&active(r"C:\Photos\May\1.jpg", "rclone:other:1.jpg", false)));
+        let local = |s: &str| Endpoint::parse(&here(s)).unwrap();
+        let active = |src: Endpoint, dst: Endpoint, moving| Active { src: Active::key(&src), dst: Active::key(&dst), moving };
+        let first = active(endpoint("rclone:work:May"), local("Photos/May"), false);
+        assert!(!first.overlaps(&active(endpoint("rclone:work:May"), local("Photos/May2"), false)));
+        assert!(first.overlaps(&active(endpoint("rclone:work:May/1.jpg"), local("1.jpg"), true)));
+        assert!(first.overlaps(&active(endpoint("rclone:home:May"), local("photos/may"), false)));
+        assert!(first.overlaps(&active(local("Photos/May/1.jpg"), endpoint("rclone:other:1.jpg"), false)));
     }
 
     #[test]
@@ -637,7 +658,8 @@ mod tests {
         assert_eq!(stat(&json!({"item":{"IsDir":false,"Size":-1}})).unwrap().unwrap().size, None);
         for path in ["dir/a", "../a", "dir/CON/a", "dir//a", "dir/a."] {
             let other = json!({"Name":path.rsplit('/').next(), "Path":path,"IsDir":false,"Size":9});
-            assert!(tree_size(&json!({"list":[first, other]}), true).is_err(), "{path}");
+            let legal = cfg!(target_os = "linux") && matches!(path, "dir/CON/a" | "dir/a.");
+            assert_eq!(tree_size(&json!({"list":[first, other]}), true).is_ok(), legal, "{path}");
         }
     }
 

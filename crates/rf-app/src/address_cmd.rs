@@ -332,7 +332,6 @@ impl Workspace {
         };
         // Even a disabled account must never reach relative resolution or the command runner.
         if loc.cloud_address().is_some() {
-            #[cfg(windows)]
             if self.picker.is_none() && crate::hyperdrive::enabled() {
                 self.navigate(loc, window, cx);
             }

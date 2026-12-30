@@ -22,10 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use crate::folder_view::{FolderView, RenameInput};
 use rf_win::ctxmenu::ExtraItem;
 
-#[cfg(windows)]
 use crate::hyperdrive::transfer::edit::{self, Edit};
 
-#[cfg(windows)]
 fn cloud_edit(
     view: WeakEntity<FolderView>, (generation, folder): (u64, rf_core::hyperdrive::CloudPath), edit: Edit, cx: &mut App,
 ) {
@@ -78,7 +76,6 @@ fn cloud_edit(
 
 // A cloud copy is private to this process. The clipboard thread orders it
 // with ordinary cuts and pastes, including a Ctrl+V immediately after Ctrl+X.
-#[cfg(windows)]
 struct CloudClip {
     sequence: u32,
     generation: u64,
@@ -86,10 +83,8 @@ struct CloudClip {
     kind: Transfer,
 }
 
-#[cfg(windows)]
 static CLOUD_CLIP: parking_lot::Mutex<Option<CloudClip>> = parking_lot::Mutex::new(None);
 
-#[cfg(windows)]
 fn current_clip() -> parking_lot::MutexGuard<'static, Option<CloudClip>> {
     let mut clip = CLOUD_CLIP.lock();
     if clip.as_ref().is_some_and(|c| c.sequence != rf_win::clipboard::sequence() || !crate::hyperdrive::is_current(c.generation)) {
@@ -99,14 +94,10 @@ fn current_clip() -> parking_lot::MutexGuard<'static, Option<CloudClip>> {
 }
 
 pub(crate) fn cloud_clipboard() -> bool {
-    #[cfg(windows)]
-    { current_clip().is_some() }
-    #[cfg(not(windows))]
-    { false }
+    current_clip().is_some()
 }
 
 pub(crate) fn cancel_cloud_cut() -> bool {
-    #[cfg(windows)]
     {
         let mut clip = current_clip();
         if clip.as_ref().is_some_and(|c| c.kind == Transfer::Move) {
@@ -118,17 +109,12 @@ pub(crate) fn cancel_cloud_cut() -> bool {
 }
 
 fn cloud_paste() -> Option<(Vec<PathBuf>, Transfer)> {
-    #[cfg(windows)]
-    {
-        let mut clip = current_clip();
-        let c = clip.as_ref()?;
-        if c.kind == Transfer::Move {
-            return Some((clip.take()?.paths, Transfer::Move));
-        }
-        Some((c.paths.clone(), c.kind))
+    let mut clip = current_clip();
+    let c = clip.as_ref()?;
+    if c.kind == Transfer::Move {
+        return Some((clip.take()?.paths, Transfer::Move));
     }
-    #[cfg(not(windows))]
-    { None }
+    Some((c.paths.clone(), c.kind))
 }
 
 const MENU_NEW_TAB: u32 = 1;
@@ -671,7 +657,6 @@ impl FolderView {
     }
 
     pub fn copy_to_clipboard(&mut self, kind: Transfer, _window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
         if self.location().cloud_address().is_some() {
             let Some(generation) = crate::hyperdrive::transfer::generation() else { return };
             let paths = self.transfer_sources();
@@ -1244,13 +1229,17 @@ impl FolderView {
 
     /// Deletes the selection, asking first per Settings → "Confirm before deleting".
     pub fn delete_selected(&mut self, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
         if self.location().cloud_address().is_some() {
             let Some(target) = self.cloud_target() else { return };
             let items = self.cloud_selection();
             if items.is_empty() { return }
             let what = if items.len() == 1 { format!("“{}”", items[0].0) } else { crate::i18n::items(items.len()) };
-            let mut message = format!("{what} — {}\n\n{}", target.1.address().display(), t!("Silinen öğeler Windows Geri Dönüşüm Kutusu'na taşınmaz. Bu işlem rustyfiles içinde geri alınamaz."));
+            let warning = if cfg!(target_os = "linux") {
+                t!("Silinen öğeler çöp kutusuna taşınmaz. Bu işlem rustyfiles içinde geri alınamaz.")
+            } else {
+                t!("Silinen öğeler Windows Geri Dönüşüm Kutusu'na taşınmaz. Bu işlem rustyfiles içinde geri alınamaz.")
+            };
+            let mut message = format!("{what} — {}\n\n{warning}", target.1.address().display());
             if items.iter().any(|(_, dir)| *dir) {
                 message.push(' ');
                 message.push_str(t!("Seçili klasörlerin tüm içeriği de silinecek."));
@@ -1448,7 +1437,6 @@ impl FolderView {
 
     /// New folder or text file in a folder of the file system (or an archive, or an FTP server), then its rename box.
     pub fn create_new_here(&mut self, folder: bool, cx: &mut Context<Self>) {
-        #[cfg(windows)]
         if self.location().cloud_address().is_some() {
             let Some(target) = self.cloud_target() else { return };
             let base = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
@@ -1718,7 +1706,6 @@ impl FolderView {
 
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.location().cloud_address().is_some() {
-            #[cfg(windows)]
             if self.cloud_target().is_none() || self.selected.len() > 1 { return }
         } else if self.shell_read_only(cx) {
             return;
@@ -1831,7 +1818,6 @@ impl FolderView {
             cx.notify();
             return false;
         }
-        #[cfg(windows)]
         if self.location().cloud_address().is_some() {
             cx.notify();
             let Some(target) = self.cloud_target() else { return false };
@@ -2221,7 +2207,6 @@ impl FolderView {
         .detach();
     }
 
-    #[cfg(windows)]
     pub(crate) fn open_cloud_files(&self, items: &[u32], cx: &mut Context<Self>) {
         let Some((generation, folder)) = self.cloud_target() else { return };
         let files: Vec<_> = items.iter().filter_map(|&i| {

@@ -27,7 +27,6 @@ pub(crate) mod sidebar_tree;
 // the preview pane under the file list (setting `preview_position` = bottom)
 #[path = "preview_dock.rs"]
 mod preview_dock;
-#[cfg(windows)]
 #[path = "cloud_preview.rs"]
 mod cloud_preview;
 // the preview pane in a phone's folder: a copy of the focused file
@@ -1020,7 +1019,6 @@ pub struct Workspace {
     images: Entity<ImageCache>,
     ops: Entity<crate::status_center::Ops>,
     preview: Entity<Preview>,
-    #[cfg(windows)]
     cloud_preview: Option<cloud_preview::CloudPreview>,
     #[cfg(windows)]
     device_preview: Option<device_preview::DevicePreview>,
@@ -1684,7 +1682,6 @@ pub(crate) fn open_analyses(cx: &App) -> Vec<Entity<crate::disk_usage::DiskUsage
     found
 }
 
-#[cfg(windows)]
 pub(crate) fn reread_cloud(folders: &std::collections::HashSet<PathBuf>, cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (_, ws) in list {
@@ -2236,7 +2233,6 @@ fn step_quick_look(forward: bool, cx: &mut App) {
                     }
                     at = now;
                 }
-                #[cfg(windows)]
                 if v.cloud_file().is_some() { cx.emit(FolderEvent::CloudFollow); }
             });
             view.read(cx).preview_target()
@@ -2345,7 +2341,6 @@ fn look_owner(showing: Option<&Path>, cx: &mut App) -> Option<(AnyWindowHandle, 
     let targets: Vec<Option<PathBuf>> =
         lists.iter().map(|(_, v)| {
             let tab = v.read(cx);
-            #[cfg(windows)]
             if let Some((_, _, file, _, _)) = tab.cloud_file() { return Some(file.address()); }
             tab.preview_target().map(|(p, _)| p)
         }).collect();
@@ -3859,7 +3854,6 @@ impl Workspace {
             images,
             ops,
             preview,
-            #[cfg(windows)]
             cloud_preview: None,
             #[cfg(windows)]
             device_preview: None,
@@ -4455,7 +4449,6 @@ impl Workspace {
     }
 
     fn pane_target(&self, cx: &App) -> Option<(PathBuf, rf_core::Entry)> {
-        #[cfg(windows)]
         if let Some(preview) = &self.cloud_preview { return preview.target(); }
         #[cfg(windows)]
         if let Some(preview) = &self.device_preview { return preview.target(); }
@@ -4463,7 +4456,6 @@ impl Workspace {
     }
 
     fn pane_content(&self, _p: &Palette, _cx: &Context<Self>) -> AnyElement {
-        #[cfg(windows)]
         if let Some(panel) = self.cloud_preview.as_ref().and_then(|pv| pv.placeholder(_p, _cx)) {
             return panel;
         }
@@ -4766,13 +4758,11 @@ impl Workspace {
                 });
             }
             FolderEvent::QuickLook => this.toggle_quick_look(cx),
-            #[cfg(windows)]
             FolderEvent::CloudDirectLook => {
                 if emitter.entity_id() == this.active_tab().entity_id() {
                     this.request_cloud_preview(cloud_preview::Action::DirectLook, cx);
                 }
             }
-            #[cfg(windows)]
             FolderEvent::CloudFollow => {
                 if emitter.entity_id() == this.active_tab().entity_id() {
                     this.sync_cloud_preview(false, true, cx);
@@ -6190,7 +6180,6 @@ impl Workspace {
         use std::sync::atomic::Ordering;
         // (the preview plays the sound itself)
         crate::sound_tiles::stop(cx);
-        #[cfg(windows)]
         if self.active_tab().read(cx).cloud_file().is_some() {
             return self.request_cloud_preview(cloud_preview::Action::Space, cx);
         }
@@ -6644,7 +6633,6 @@ impl Workspace {
                 QuickJumpEvent::TypedPath(raw) => {
                     if let Some(loc) = parse_location(raw) {
                         match loc {
-                            #[cfg(windows)]
                             loc if loc.cloud_address().is_some() => {
                                 if this.picker.is_none() && crate::hyperdrive::enabled() {
                                     this.navigate(loc, window, cx);
@@ -12108,7 +12096,6 @@ impl Workspace {
             .child(item)
     }
 
-    #[cfg(windows)]
     fn cloud_accounts(&self, accounts: crate::hyperdrive::Accounts, p: &Palette, row_h: f32, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::hyperdrive::Accounts;
         use rf_core::hyperdrive::CloudPath;
@@ -12201,7 +12188,7 @@ impl Workspace {
                         .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone())));
                 if let Some(control) = crate::hyperdrive::mount::control(name) {
                     let tip = control.label(name);
-                    let icon = if control.busy() { L::LoaderCircle } else if control.letter.is_some() { L::Eject } else { L::HardDrive };
+                    let icon = if control.busy() { L::LoaderCircle } else if control.attached() { L::Eject } else { L::HardDrive };
                     let name = name.clone();
                     let button = h_flex().id(("sb-hyperdrive-drive", i)).role(Role::Button).aria_label(tip.clone())
                         .justify_center().gap_1().min_h(px(row_h)).px_2().flex_shrink_0().rounded(theme::RADIUS_SM)
@@ -12799,16 +12786,12 @@ impl Workspace {
             }
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
-        #[cfg(windows)]
         let accounts = if self.picker.is_none() && shown("cloud") && cx.global::<crate::settings::Settings>().hyperdrive_enabled {
             crate::hyperdrive::accounts(cx)
         } else {
             crate::hyperdrive::Accounts::Hidden
         };
-        #[cfg(windows)]
         let has_accounts = accounts != crate::hyperdrive::Accounts::Hidden;
-        #[cfg(not(windows))]
-        let has_accounts = false;
         if (!cloud.is_empty() || has_accounts) && shown("cloud") {
             col = col.child(self.sidebar_fold(header(t!("Bulut ve Linux")), t!("Bulut ve Linux"), "cloud", folded("cloud"), rail, p, cx));
         }
@@ -12833,7 +12816,6 @@ impl Workspace {
                     c.shell_icon.as_deref(),
                 ));
             }
-            #[cfg(windows)]
             if has_accounts {
                 let row_h = sidebar_row_height(sidebar_row_base_height(metrics, explorer_look, rail, rail_peek), compact, medium, extra_compact);
                 col = col.children(self.cloud_accounts(accounts, p, row_h, cx));
@@ -15590,7 +15572,7 @@ pub(crate) fn untargeted_launch_tab(settings: &crate::settings::Settings) -> Loc
 
 fn parse_location(text: &str) -> Option<Location> {
     let t = text.trim().trim_matches('"');
-    if cfg!(windows) && rf_core::hyperdrive::is_cloud(Path::new(t)) {
+    if rf_core::hyperdrive::is_cloud(Path::new(t)) {
         return rf_core::hyperdrive::CloudPath::parse(Path::new(t)).map(|p| Location::Path(p.address()));
     }
     if t.is_empty() {
@@ -16693,7 +16675,6 @@ impl Render for Workspace {
             && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
         let has_room = room_for_preview || floating_preview || force_normal_preview;
         let pane_shown = self.preview_open && self.compact.is_none() && has_room && previewable;
-        #[cfg(windows)]
         self.sync_cloud_preview(pane_shown, window.is_window_active(), cx);
         #[cfg(windows)]
         self.sync_device_preview(pane_shown, cx);
@@ -17619,7 +17600,6 @@ mod tests {
         assert_eq!(tab_path_shown(r"\\synology\series\a very long folder name\episode", 300., &measure), r"\\synology\series\…\episode");
     }
 
-    #[cfg(windows)]
     #[test]
     fn cloud_crumbs_and_restored_tabs_keep_the_account() {
         let loc = parse_location(r"RCLONE:Work@home:\Photos\İzmir").unwrap();

@@ -311,6 +311,7 @@ pub fn shutdown() {
 
 struct OwnedChild {
     process: Child,
+    #[cfg(windows)]
     _job: Option<std::os::windows::io::OwnedHandle>,
 }
 
@@ -379,6 +380,7 @@ pub fn connect() -> Result<RcClient, CloudError> {
 }
 
 fn command(exe: &Path, dir: &Path, config: &Path, user: &str, pass: &str) -> Command {
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(exe);
     // An inherited RCLONE_CONFIG_* would add accounts from outside our config.
@@ -391,8 +393,11 @@ fn command(exe: &Path, dir: &Path, config: &Path, user: &str, pass: &str) -> Com
         .args(["rcd", "--rc-addr", "127.0.0.1:0", "--rc-no-auth=false", "--log-level", "NOTICE", "--ask-password=false"])
         .arg("--config").arg(config)
         .arg("--cache-dir").arg(dir.join("cache"))
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(target_os = "linux")]
+    rf_win::helper::exit_with_parent(&mut cmd);
     cmd
 }
 
@@ -507,19 +512,31 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>
     std::fs::create_dir_all(config.parent().ok_or(CloudError::Startup)?).map_err(|_| CloudError::Startup)?;
     let secret = || rf_win::helper::secret().map(|bytes| crate::hyperdownload::base64(&bytes)).ok_or(CloudError::Startup);
     let (user, pass) = (secret()?, secret()?);
-    let stderr = {
+    let (tx, rx) = mpsc::channel();
+    {
         let mut slot = attempt.child.lock();
         current(generation)?;
-        remaining(deadline)?;
-        let process = command(&exe, &dir, &config, &user, &pass).spawn().map_err(|_| CloudError::Startup)?;
-        let mut child = OwnedChild { process, _job: None };
-        child._job = Some(rf_win::helper::private_job(&child.process).map_err(|_| CloudError::Startup)?);
-        let stderr = child.process.stderr.take().ok_or(CloudError::Startup)?;
-        *slot = Some(child);
-        stderr
-    };
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new().name("rclone-stderr".into()).spawn(move || read_notice(stderr, tx)).map_err(|_| CloudError::Startup)?;
+        let mut cmd = command(&exe, &dir, &config, &user, &pass);
+        let (ready, child) = mpsc::sync_channel(1);
+        // Linux ties the child to its starting thread. The stderr reader
+        // stays with rclone even after the caller has finished (#6357).
+        std::thread::Builder::new().name("rclone-stderr".into()).spawn(move || {
+            let Ok(process) = cmd.spawn() else { return };
+            let mut child = OwnedChild {
+                process,
+                #[cfg(windows)]
+                _job: None,
+            };
+            #[cfg(windows)]
+            {
+                let Ok(job) = rf_win::helper::private_job(&child.process) else { return };
+                child._job = Some(job);
+            }
+            let Some(stderr) = child.process.stderr.take() else { return };
+            if ready.send(child).is_ok() { read_notice(stderr, tx); }
+        }).map_err(|_| CloudError::Startup)?;
+        *slot = Some(child.recv_timeout(remaining(deadline)?).map_err(|_| CloudError::Startup)?);
+    }
     let port = loop {
         current(generation)?;
         if !attempt.alive() {
@@ -634,8 +651,8 @@ enum Request<'a> {
     /// went on showing the old place until this.
     Forget,
     StopOAuth,
-    Mount(&'a str, char, bool),
-    Unmount(char),
+    Mount(&'a str, &'a str, bool),
+    Unmount(&'a str),
     Mounts,
     VfsStats(&'a str),
     VfsQueue(&'a str),
@@ -660,12 +677,18 @@ impl Request<'_> {
             Self::Delete(name) => ("config/delete", json!({"name": name}), MAX_REPLY),
             Self::Forget => ("fscache/clear", json!({}), MAX_REPLY),
             Self::StopOAuth => ("config/oauthstop", json!({}), MAX_REPLY),
-            Self::Mount(name, letter, read_only) => ("mount/mount", json!({
-                "fs": format!("{name}:"), "mountPoint": format!("{letter}:"),
-                "network_mode": true, "volname": format!("hyperdrive-{letter}"),
-                "read_only": read_only, "vfs_cache_mode": if *read_only { "off" } else { "writes" }
-            }), MAX_REPLY),
-            Self::Unmount(letter) => ("mount/unmount", json!({"mountPoint": format!("{letter}:")}), MAX_REPLY),
+            Self::Mount(name, point, read_only) => {
+                let mut args = json!({
+                    "fs": format!("{name}:"), "mountPoint": point,
+                    "read_only": read_only, "vfs_cache_mode": if *read_only { "off" } else { "writes" }
+                });
+                if let Some(letter) = point.strip_suffix(':') {
+                    args["network_mode"] = json!(true);
+                    args["volname"] = json!(format!("hyperdrive-{letter}"));
+                }
+                ("mount/mount", args, MAX_REPLY)
+            }
+            Self::Unmount(point) => ("mount/unmount", json!({"mountPoint": point}), MAX_REPLY),
             Self::Mounts => ("mount/listmounts", json!({}), MAX_REPLY),
             Self::VfsStats(name) => ("vfs/stats", json!({"fs": format!("{name}:")}), MAX_REPLY),
             Self::VfsQueue(name) => ("vfs/queue", json!({"fs": format!("{name}:")}), MAX_REPLY),
@@ -985,11 +1008,11 @@ mod tests {
 
     #[test]
     fn the_config_is_private_and_secrets_are_not_arguments() {
-        let dir = Path::new(r"C:\test data\rclone");
+        let dir = Path::new(if cfg!(windows) { r"C:\test data\rclone" } else { "/test data/rclone" });
         let cmd = command(Path::new(r"C:\addons\rclone.exe"), dir, &dir.join("rclone.conf"), "one-user", "one-pass");
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
         assert_eq!(args, ["rcd", "--rc-addr", "127.0.0.1:0", "--rc-no-auth=false", "--log-level", "NOTICE",
-            "--ask-password=false", "--config", r"C:\test data\rclone\rclone.conf", "--cache-dir", r"C:\test data\rclone\cache"]);
+            "--ask-password=false", "--config", dir.join("rclone.conf").to_str().unwrap(), "--cache-dir", dir.join("cache").to_str().unwrap()]);
         for (key, value) in [("RCLONE_RC_USER", "one-user"), ("RCLONE_RC_PASS", "one-pass")] {
             assert!(cmd.get_envs().any(|(k, v)| k.eq_ignore_ascii_case(std::ffi::OsStr::new(key)) && v == Some(std::ffi::OsStr::new(value))));
         }
