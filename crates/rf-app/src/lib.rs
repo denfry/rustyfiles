@@ -56,7 +56,6 @@ mod addon_look;
 mod addons;
 mod addons_page;
 mod hyperdownload;
-#[cfg(windows)]
 mod hyperdrive;
 mod hd_history;
 mod downloads_view;
@@ -911,7 +910,6 @@ fn open_main_window_handle(
         rf_win::glass::warm();
     }
     activate_main_services(cx);
-    #[cfg(windows)]
     if !background::side_process() && !background::one_shot() {
         hyperdrive::apply(cx.global::<settings::Settings>().hyperdrive_enabled, cx);
     }
@@ -1027,7 +1025,6 @@ pub(crate) fn quit_when_idle(cx: &mut App) {
 /// The session/placement save on window close runs on a helper thread; write once more here,
 /// synchronously, so quitting cannot cut it off (a small file, only at exit).
 fn save_and_quit(cx: &mut App) {
-    #[cfg(windows)]
     if hyperdrive::mount::defer(hyperdrive::mount::End::Idle, cx) { return; }
     // The quit and a second launch's request meet here (GitHub issue 15): a request that was taken and is not acted on yet stops the
     // quit (it opens a window, and that keeps the process); once the quit goes ahead, requests are refused with `leaving` and the
@@ -1086,7 +1083,6 @@ const AFTER_EXIT_ENV: &str = "RUSTYFILES_AFTER_EXIT";
 /// DirectLook back as the settings say. WHY (after a morning where the dock came up empty): there was no way to start everything afresh short of ending the processes by
 /// hand. Ctrl+Alt+Shift+R and the command palette.
 pub(crate) fn restart(cx: &mut App) {
-    #[cfg(windows)]
     if hyperdrive::mount::defer(hyperdrive::mount::End::Restart, cx) { return; }
     let Ok(me) = std::env::current_exe() else { return };
     let pid = std::process::id().to_string();
@@ -2039,7 +2035,6 @@ pub fn main() {
         // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
         if !dock {
             crate::archive_view::clean_temp();
-            #[cfg(windows)]
             hyperdrive::transfer::temp::clean();
             crate::workspace::sweep_old_drops(&std::env::temp_dir());
         }
@@ -2585,7 +2580,6 @@ pub fn main() {
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(QuitMode::Explicit);
-        #[cfg(windows)]
         cx.on_app_quit(|cx| cx.background_spawn(async { hyperdrive::shutdown() })).detach();
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);

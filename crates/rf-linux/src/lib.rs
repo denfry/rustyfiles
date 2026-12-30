@@ -19,6 +19,7 @@ mod devices;
 pub mod rotate_image;
 pub mod ffmpeg_audio;
 pub mod ffmpeg_video;
+pub mod helper;
 mod inotify;
 pub mod indexer;
 pub mod lockers;
@@ -51,7 +52,7 @@ pub use platform::known::{KnownFolder, known_folders};
 pub use platform::listing::{ListError, list_dir, stat_entry};
 
 /// Whether `program` is in a folder of $PATH (the desktop's helpers, such as notify-send, are optional).
-pub(crate) fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 

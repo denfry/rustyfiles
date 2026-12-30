@@ -14,7 +14,7 @@ fn names_ok(files: &[CloudPath]) -> bool {
         let key = name.to_uppercase();
         let stem = key.split('.').next().unwrap_or("").trim_end();
         !file.path().is_empty() && rf_win::sftp::local_name_ok(name)
-            && !matches!(stem, "CONIN$" | "CONOUT$" | "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³")
+            && (!cfg!(windows) || !matches!(stem, "CONIN$" | "CONOUT$" | "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³"))
             && seen.insert(key)
     })
 }
@@ -23,6 +23,7 @@ fn primary() -> Option<PathBuf> {
     Some(crate::hyperdrive::data_dir()?.join("temporary"))
 }
 
+#[cfg(windows)]
 fn fallback() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-cloud")
 }
@@ -36,7 +37,10 @@ fn owned(name: &str) -> bool {
 }
 
 pub(crate) fn clean() {
-    for root in primary().into_iter().chain([fallback()]) {
+    let roots = primary().into_iter();
+    #[cfg(windows)]
+    let roots = roots.chain([fallback()]);
+    for root in roots {
         if !directory(&root) { continue; }
         let Ok(items) = fs::read_dir(root) else { continue };
         for item in items.flatten() {
@@ -64,6 +68,12 @@ impl Copies {
         Endpoint::parse(&dir)?;
         fs::create_dir_all(&root)?;
         if !directory(&root) { return Err(unsafe_path()); }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        }
+        #[cfg(windows)]
         fs::create_dir(&dir)?;
         Ok(Self { dir, paths: Vec::new(), bytes: 0, keep: false })
     }
@@ -73,10 +83,12 @@ impl Copies {
         self.keep = true;
     }
 
+    #[cfg(windows)]
     fn mark(&self) -> bool {
         self.paths.iter().all(|p| rf_win::fileinfo::mark_downloaded(p, "").is_ok() && rf_win::fileinfo::zone_blocked(p))
     }
 
+    #[cfg(windows)]
     fn relocate(&self, cancel: &AtomicBool) -> Result<Option<Self>> {
         use std::io::{Read, Write};
         let mut other = Self::new(fallback())?;
@@ -152,6 +164,9 @@ pub(crate) fn download(
         (tracker.on_progress)(count, i as u32 + 1, None);
     }
     if stopped() { return Ok(None); }
+    #[cfg(target_os = "linux")]
+    ensure!(copies.paths.iter().all(|p| rf_win::helper::private_copy(p).is_ok()), "{}", t!("hyperdrive indirilen dosyayı doğrulayamadı."));
+    #[cfg(windows)]
     if !copies.mark() {
         let Some(other) = copies.relocate(&tracker.cancel).map_err(|_| anyhow!(t!("Windows İnternet bölgesi işareti iki geçici klasöre de yazılamadı. hyperdrive dosyayı paylaşmadı.")))? else { return Ok(None) };
         copies = other;
@@ -200,7 +215,7 @@ mod tests {
         assert!(names_ok(&[leaf("İzmir.png"), leaf("a.txt")]));
         assert!(!names_ok(&[leaf("A.txt"), leaf("a.TXT")]));
         for name in ["CON", "COM¹.txt", "lpt2", "x:y", "a.", "a ", "CONOUT$.log"] {
-            assert!(!names_ok(&[leaf(name)]));
+            assert_eq!(names_ok(&[leaf(name)]), cfg!(target_os = "linux"), "{name}");
         }
     }
 

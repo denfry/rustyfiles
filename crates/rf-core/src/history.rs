@@ -116,7 +116,7 @@ impl Location {
 
     pub fn cloud_address(&self) -> Option<&Path> {
         match self {
-            Location::Path(p) if cfg!(windows) && is_cloud(p) => Some(p),
+            Location::Path(p) if cfg!(any(windows, target_os = "linux")) && is_cloud(p) => Some(p),
             _ => None,
         }
     }
@@ -125,7 +125,7 @@ impl Location {
     /// add-on may consume their address, even when it is invalid or disabled.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Location::Path(p) | Location::Search { root: p, .. } if cfg!(windows) && is_cloud(p) => None,
+            Location::Path(p) | Location::Search { root: p, .. } if cfg!(any(windows, target_os = "linux")) && is_cloud(p) => None,
             Location::Path(p) => Some(p),
             // (a search with no folder, started on Home, has no folder for commands: issue 377; one in a library neither, as the
             // library itself)
@@ -291,7 +291,7 @@ pub fn address_name(p: &Path) -> Option<String> {
 
 /// "C:\" → "C:", "C:\Users\x" → "x"; on Unix "/" stays "/".
 pub fn display_name(p: &Path) -> String {
-    if cfg!(windows) && let Some(folder) = CloudPath::parse(p) {
+    if cfg!(any(windows, target_os = "linux")) && let Some(folder) = CloudPath::parse(p) {
         return folder.name().to_string();
     }
     match p.file_name() {
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(up("ftp://host"), Some(Location::Home));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn cloud_history_keeps_the_root_out_of_file_operations() {
         let root = Location::Path("rclone:Work:".into());
@@ -647,7 +647,7 @@ mod tests {
 pub fn clean_path(p: &Path) -> PathBuf {
     const B: char = '\\';
     let Some(s) = p.to_str() else { return p.to_path_buf() };
-    if cfg!(windows) && is_cloud(p) {
+    if cfg!(any(windows, target_os = "linux")) && is_cloud(p) {
         return CloudPath::parse(p).map_or_else(|| p.to_path_buf(), |c| c.address());
     }
     let lower = s.to_ascii_lowercase();

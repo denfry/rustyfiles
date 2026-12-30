@@ -135,9 +135,18 @@ impl AddonInfo {
         Maker::parse(self.by.as_deref())
     }
 
+    // Hyperdrive uses rclone's own packages. Never fall back to the Windows zip on Linux (#6357).
+    pub(crate) fn package_arch(&self) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if self.id == "hyperdrive" {
+            return if cfg!(target_arch = "aarch64") { "linux-arm64" } else { "linux-x64" };
+        }
+        arch()
+    }
+
     /// The zip for this machine, if the add-on has one.
     pub fn file(&self) -> Option<&FileRef> {
-        self.files.get(arch())
+        self.files.get(self.package_arch())
     }
 
     /// One-line summary for `lang`, falling back to the top-level English summary (issue 6538).
@@ -560,6 +569,10 @@ fn program_file(dir: &Path, id: &str, exe: &str) -> bool {
     }
     let path = dir.join(exe);
     if id == "hyperdrive" {
+        // Only rclone from this package may run. Both the version folder and rclone must be real files on disk (#6357).
+        #[cfg(target_os = "linux")]
+        return exe == "rclone" && !dir.is_symlink() && path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
+        #[cfg(not(target_os = "linux"))]
         return exe.eq_ignore_ascii_case("rclone.exe") && path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
     }
     path.is_file()
@@ -1123,11 +1136,15 @@ fn download_within(body_limit: std::time::Duration, url: &str, to: &Path, total:
 // takes both. Every other add-on's program is named after it, at the top.
 fn package_layout(staging: &Path, id: &str, version: &str, arch: &str) -> (PathBuf, String) {
     if id == "hyperdrive" {
-        if staging.join("rclone.exe").is_file() {
-            return (staging.to_owned(), "rclone.exe".into());
+        let (system, arch, exe) = match arch.strip_prefix("linux-") {
+            Some(arch) => ("linux", arch, "rclone"),
+            None => ("windows", arch, "rclone.exe"),
+        };
+        if staging.join(exe).is_file() {
+            return (staging.to_owned(), exe.into());
         }
         let cpu = if arch == "x64" { "amd64" } else { arch };
-        (staging.join(format!("rclone-v{version}-windows-{cpu}")), "rclone.exe".into())
+        (staging.join(format!("rclone-v{version}-{system}-{cpu}")), exe.into())
     } else {
         (staging.to_owned(), format!("{id}.exe"))
     }
@@ -1136,7 +1153,7 @@ fn package_layout(staging: &Path, id: &str, version: &str, arch: &str) -> (PathB
 /// Installs (or updates to) `info`'s version for this machine: download, SHA-256 check, unpack beside any older version, switch
 /// `installed.json`, remove the older versions. Blocking.
 pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Installed, String> {
-    let file = info.file().ok_or_else(|| crate::i18n::tx("no {arch} build of {name}", "no {arch} build of {name}").replace("{arch}", arch()).replace("{name}", &info.name))?;
+    let file = info.file().ok_or_else(|| crate::i18n::tx("no {arch} build of {name}", "no {arch} build of {name}").replace("{arch}", info.package_arch()).replace("{name}", &info.name))?;
     if !valid_version(&info.version) {
         return Err(crate::i18n::tx("the list names a version that is no plain version: {detail}", "the list names a version that is no plain version: {detail}").replace("{detail}", &format!("{:?}", info.version)));
     }
@@ -1169,13 +1186,21 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         let _ = std::fs::remove_dir_all(&staging);
         return Err(format!("{}: {e}", staging.display()));
     }
-    let (package, exe) = package_layout(&staging, &info.id, &info.version, arch());
+    let (package, exe) = package_layout(&staging, &info.id, &info.version, info.package_arch());
     if !program_file(&package, &info.id, &exe) {
         let _ = std::fs::remove_dir_all(&staging);
         if info.id == "hyperdrive" {
+            if cfg!(target_os = "linux") {
+                return Err(crate::t!("hyperdrive paketinde rclone eksik veya boş.").into());
+            }
             return Err(crate::t!("hyperdrive paketinde rclone.exe eksik veya boş.").into());
         }
         return Err(crate::i18n::tx("{name} is not in the zip", "{name} is not in the zip").replace("{name}", &exe));
+    }
+    #[cfg(target_os = "linux")]
+    if info.id == "hyperdrive" && let Err(e) = rf_win::helper::rclone_permissions(&package.join(&exe)) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(at(&package.join(&exe), e));
     }
     let target = dir.join(&info.version);
     let _ = std::fs::remove_dir_all(&target);
@@ -1623,6 +1648,9 @@ mod tests {
             let (dir, exe) = super::package_layout(root, "hyperdrive", "1.76.1", arch);
             assert_eq!(dir, root.join(format!("rclone-v1.76.1-windows-{cpu}")));
             assert_eq!(exe, "rclone.exe");
+            let (dir, exe) = super::package_layout(root, "hyperdrive", "1.76.1", &format!("linux-{arch}"));
+            assert_eq!(dir, root.join(format!("rclone-v1.76.1-linux-{cpu}")));
+            assert_eq!(exe, "rclone");
         }
         let tmp = std::env::temp_dir().join(format!("rf-hd-layout-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
@@ -1990,20 +2018,29 @@ mod tests {
         let mut info = list.addons.into_iter().find(|i| i.id == "hyperdrive").unwrap();
         let folder = tmp.join("hyperdrive-package");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("rclone.exe"), b"MZ sample").unwrap();
+        let program_name = if cfg!(target_os = "linux") { "rclone" } else { "rclone.exe" };
+        std::fs::write(folder.join(program_name), b"MZ sample").unwrap();
         std::fs::write(folder.join("README.txt"), b"sample").unwrap();
         let zip = tmp.join("hyperdrive.zip");
-        let files: Vec<PathBuf> = ["rclone.exe", "README.txt"].iter().map(|n| folder.join(n)).collect();
+        let files: Vec<PathBuf> = [program_name, "README.txt"].iter().map(|n| folder.join(n)).collect();
         rf_archive::compress(&files, &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let bytes = std::fs::read(&zip).unwrap();
-        let file = info.files.get_mut(arch()).unwrap();
+        let file = info.files.get_mut(info.package_arch()).unwrap();
         file.url = zip.display().to_string();
         file.size = bytes.len() as u64;
         file.sha256 = sha_of(&bytes);
         let first = install(&info, &|_, _| {}, &|| false).unwrap();
-        assert_eq!(first.exe, "rclone.exe");
-        let exe = root().unwrap().join("hyperdrive").join(&first.version).join("rclone.exe");
+        assert_eq!(first.exe, program_name);
+        let exe = root().unwrap().join("hyperdrive").join(&first.version).join(program_name);
         assert_eq!(program("hyperdrive").as_ref(), Some(&exe));
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(exe.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+            let link = tmp.join("linked-hyperdrive");
+            std::os::unix::fs::symlink(exe.parent().unwrap(), &link).unwrap();
+            assert!(!program_file(&link, "hyperdrive", program_name));
+        }
         assert!(exe.with_file_name("README.txt").is_file());
         assert!(!program_file(exe.parent().unwrap(), "hyperdrive", "README.txt"));
 
